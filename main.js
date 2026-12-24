@@ -23,10 +23,13 @@ __export(main_exports, {
   default: () => InfoboxPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian5 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 
 // src/box.ts
-var import_obsidian2 = require("obsidian");
+var import_obsidian3 = require("obsidian");
+
+// src/designs.ts
+var import_obsidian = require("obsidian");
 
 // src/formula.ts
 var TOKEN = /\s*(?:(\d+(?:\.\d+)?)|"([^"]*)"|'([^']*)'|\[([^\]]+)\]|([\p{L}_][\p{L}\p{N}_]*)|(<=|>=|!=|==|[-+*/()<>=,]))/uy;
@@ -205,14 +208,95 @@ function campaignYear(tags, hub) {
   return new Set(years.map(String)).size === 1 ? years[0] : null;
 }
 
+// src/designs.ts
+function prepareFormula(source) {
+  try {
+    return parseFormula(String(source));
+  } catch (error) {
+    return error;
+  }
+}
+function pair(entry, where) {
+  if (typeof entry === "string") return [entry, null];
+  if (entry && typeof entry === "object") {
+    const pairs = Object.entries(entry);
+    if (pairs.length === 1) return pairs[0];
+  }
+  throw new Error(`Each line in ${where} needs one name and one value`);
+}
+function list(value, where) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new Error(`${where} should be a list`);
+  return value;
+}
+function parseDesign(name, text) {
+  const block = text.match(/^```ya?ml[ \t]*\r?\n([\s\S]*?)^```/m);
+  if (!block) throw new Error("No yaml block found");
+  const raw = (0, import_obsidian.parseYaml)(block[1]);
+  if (!raw || typeof raw.tag !== "string") throw new Error("It needs a tag");
+  return {
+    name,
+    order: typeof raw.order === "number" ? raw.order : 100,
+    tag: raw.tag.replace(/^#/, ""),
+    images: list(raw.images, "images").map((entry) => {
+      const [field, tab] = pair(entry, "images");
+      return { field, tab: tab == null ? "" : String(tab) };
+    }),
+    sections: list(raw.sections, "sections").map((entry) => {
+      const [heading, rows] = pair(entry, "sections");
+      return {
+        title: heading.replace(/[-+]$/, "").trim(),
+        closed: heading.endsWith("-"),
+        rows: list(rows, heading).map((row) => {
+          const [label, source] = pair(row, heading);
+          if (source && typeof source === "object") {
+            const { formula } = source;
+            return {
+              label,
+              source,
+              formula: formula == null ? void 0 : prepareFormula(formula)
+            };
+          }
+          return { label, source: { field: source == null ? label : String(source) } };
+        })
+      };
+    })
+  };
+}
+function matchDesign(designs, properties) {
+  const tags = ((0, import_obsidian.parseFrontMatterTags)(properties) ?? []).map((tag) => tag.slice(1).toLowerCase());
+  return designs.find((design) => tags.includes(design.tag.toLowerCase()));
+}
+async function loadDesigns(app, folderPath) {
+  const designs = [];
+  const errors = [];
+  const folder = app.vault.getAbstractFileByPath((0, import_obsidian.normalizePath)(folderPath));
+  if (folder instanceof import_obsidian.TFolder) {
+    for (const file of folder.children) {
+      if (!(file instanceof import_obsidian.TFile) || file.extension !== "md") continue;
+      try {
+        const design = parseDesign(file.basename, await app.vault.cachedRead(file));
+        designs.push(design);
+        for (const { label, formula } of design.sections.flatMap((section) => section.rows)) {
+          if (formula instanceof Error) errors.push(`${file.basename}, ${label}: ${formula.message}`);
+        }
+      } catch (error) {
+        errors.push(`${file.basename}: ${error.message}`);
+      }
+    }
+  }
+  designs.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  return { designs, errors };
+}
+
 // src/statblock.ts
-var import_obsidian = require("obsidian");
+var import_obsidian2 = require("obsidian");
 var BLOCK = /^[ \t]*(`{3,}|~{3,})[ \t]*statblock[ \t]*\r?\n([\s\S]*?)^[ \t]*\1[ \t]*\r?$/m;
 function findStatblock(text) {
   const block = text.match(BLOCK);
   if (!block) return null;
   try {
-    const values = (0, import_obsidian.parseYaml)(block[2]);
+    const values = (0, import_obsidian2.parseYaml)(block[2]);
     if (values == null) return null;
     if (typeof values === "object" && !Array.isArray(values)) return values;
   } catch {
@@ -220,13 +304,17 @@ function findStatblock(text) {
   return new Error("Can't read the statblock");
 }
 
-// src/box.ts
+// src/values.ts
 var isEmpty = (value) => value == null || value === "" || Array.isArray(value) && value.every(isEmpty);
 function parseLink(value) {
   const match = typeof value === "string" && value.trim().match(/^!?\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/);
   return match ? { path: match[1].trim(), text: (match[2] ?? "").trim() } : null;
 }
-var Infobox = class extends import_obsidian2.MarkdownRenderChild {
+var isPlaceholder = (value) => /^placeholder/i.test((parseLink(value)?.path ?? value).split("/").pop() ?? "");
+var alternativeName = (number) => number > 1 ? `Alternative ${number}` : "Alternative";
+
+// src/box.ts
+var Infobox = class extends import_obsidian3.MarkdownRenderChild {
   constructor(container, plugin, sourcePath, code) {
     super(container);
     this.plugin = plugin;
@@ -254,7 +342,7 @@ var Infobox = class extends import_obsidian2.MarkdownRenderChild {
   }
   async loadStatblock() {
     const file = this.plugin.app.vault.getAbstractFileByPath(this.sourcePath);
-    const text = file instanceof import_obsidian2.TFile ? await this.plugin.app.vault.cachedRead(file) : "";
+    const text = file instanceof import_obsidian3.TFile ? await this.plugin.app.vault.cachedRead(file) : "";
     if (this.statblock === void 0) this.statblock = findStatblock(text);
     if (this.plugin.boxes.has(this)) this.draw(true);
   }
@@ -268,8 +356,7 @@ var Infobox = class extends import_obsidian2.MarkdownRenderChild {
       return designs.find((d) => d.name.toLowerCase() === name) ?? `There's no infobox design called "${wanted}".`;
     }
     if (!designs.length) return "No infobox designs found. Import them in the Campaign Infobox settings.";
-    const tags = ((0, import_obsidian2.parseFrontMatterTags)(properties) ?? []).map((tag) => tag.slice(1).toLowerCase());
-    return designs.find((d) => tags.includes(d.tag.toLowerCase())) ?? "No infobox design matches this note's tags.";
+    return matchDesign(designs, properties) ?? "No infobox design matches this note's tags.";
   }
   read(source, own) {
     if (source.note) {
@@ -309,7 +396,7 @@ var Infobox = class extends import_obsidian2.MarkdownRenderChild {
     const hub = this.plugin.app.metadataCache.getFirstLinkpathDest(this.plugin.settings.yearNote, "");
     if (!hub) return null;
     this.readsFrom.add(hub.path);
-    const tags = ((0, import_obsidian2.parseFrontMatterTags)(own) ?? []).map((tag) => tag.slice(1));
+    const tags = ((0, import_obsidian3.parseFrontMatterTags)(own) ?? []).map((tag) => tag.slice(1));
     return campaignYear(tags, this.properties(hub.path));
   }
   /** Skips the work when nothing the box shows has changed, unless `force` is set. */
@@ -318,7 +405,7 @@ var Infobox = class extends import_obsidian2.MarkdownRenderChild {
     let options = {};
     let design;
     try {
-      options = (0, import_obsidian2.parseYaml)(this.code) ?? {};
+      options = (0, import_obsidian3.parseYaml)(this.code) ?? {};
       design = this.findDesign(own, options.design);
     } catch {
       design = "The text in this infobox block isn't valid YAML.";
@@ -363,10 +450,9 @@ var Infobox = class extends import_obsidian2.MarkdownRenderChild {
     const extras = Object.keys(own).filter((field) => /^art\d+$/.test(field) && !pictures.some((picture) => picture.field === field)).map((field) => Number(field.slice(3))).sort((a, b) => a - b);
     if (design.images.length) {
       for (const number of extras) {
-        pictures.push({ field: `art${number}`, tab: number > 1 ? `Alternative ${number}` : "Alternative" });
+        pictures.push({ field: `art${number}`, tab: alternativeName(number) });
       }
     }
-    const isPlaceholder = (value) => /^placeholder/i.test((parseLink(value)?.path ?? value).split("/").pop() ?? "");
     const filled = pictures.map(({ field, tab }) => ({ tab, value: own[field] })).filter((picture) => typeof picture.value === "string" && picture.value.trim() !== "");
     const real = filled.filter(({ value }) => !isPlaceholder(value));
     const shown = real.length ? real : filled.slice(0, 1);
@@ -408,7 +494,7 @@ var Infobox = class extends import_obsidian2.MarkdownRenderChild {
     const link = parseLink(value);
     const path = link?.path ?? value;
     const file = app.metadataCache.getFirstLinkpathDest(path, this.sourcePath);
-    const src = file instanceof import_obsidian2.TFile ? app.vault.getResourcePath(file) : /^https?:\/\//.test(path) ? path : null;
+    const src = file instanceof import_obsidian3.TFile ? app.vault.getResourcePath(file) : /^https?:\/\//.test(path) ? path : null;
     const figure = box.createEl("figure", { cls: "cinfobox-image" });
     if (src) figure.createEl("img", { attr: { src, alt: link?.text ?? "" } });
     else figure.createDiv({ cls: "cinfobox-error", text: `Image not found: ${path}` });
@@ -445,7 +531,7 @@ ${section.title}`;
     const open = (event) => {
       event.preventDefault();
       event.stopPropagation();
-      void app.workspace.openLinkText(path, this.sourcePath, import_obsidian2.Keymap.isModEvent(event));
+      void app.workspace.openLinkText(path, this.sourcePath, import_obsidian3.Keymap.isModEvent(event));
     };
     link.addEventListener("click", open);
     link.addEventListener("auxclick", (event) => {
@@ -465,93 +551,448 @@ ${section.title}`;
   }
 };
 
-// src/designs.ts
-var import_obsidian3 = require("obsidian");
-function prepareFormula(source) {
-  try {
-    return parseFormula(String(source));
-  } catch (error) {
-    return error;
+// src/convert-modal.ts
+var import_obsidian5 = require("obsidian");
+
+// src/converter.ts
+var import_obsidian4 = require("obsidian");
+
+// src/convert.ts
+var COPIES = {
+  aliases_display: "aliases",
+  titles_display: "titles",
+  org_display: "organisations",
+  religion_display: "religions"
+};
+var OLD_BOX = /^>[ \t]*\[!infobox[^\n]*(?:\n>[^\n]*)*/gm;
+var TITLE = /^>\s*\[!infobox([^\]]*)\][+-]?\s*(?:<font[^>]*>)?\s*(?:Infobox)?\s*(?:<\/font>)?$/;
+var LAYOUT = /* @__PURE__ */ new Set(["", "no-blending", "black", "ws-med"]);
+var COPY_BLOCK = /^```meta-bind-js-view[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm;
+var COPY_CODE = /^\{(\w+)\} as (\w+) save to \{(\w+)\} hidden --- const (\w+) = context\.bound\.\2; if \(!Array\.isArray\(\4\) \|\| \4\.length === 0\) return ""; return \4\.join\("<br>"\);$/;
+function applyEdits(text, edits) {
+  let result = "";
+  let at = 0;
+  for (const { start, end, insert } of edits) {
+    result += text.slice(at, start) + insert;
+    at = end;
   }
+  return result + text.slice(at);
 }
-function pair(entry, where) {
-  if (typeof entry === "string") return [entry, null];
-  if (entry && typeof entry === "object") {
-    const pairs = Object.entries(entry);
-    if (pairs.length === 1) return pairs[0];
-  }
-  throw new Error(`Each line in ${where} needs one name and one value`);
+function invertEdits(text, edits) {
+  let shift = 0;
+  return edits.map(({ start, end, insert }) => {
+    const back = { start: start + shift, end: start + shift + insert.length, insert: text.slice(start, end) };
+    shift += insert.length - (end - start);
+    return back;
+  });
 }
-function list(value, where) {
-  if (value == null) return [];
-  if (!Array.isArray(value)) throw new Error(`${where} should be a list`);
-  return value;
-}
-function parseDesign(name, text) {
-  const block = text.match(/^```ya?ml[ \t]*\r?\n([\s\S]*?)^```/m);
-  if (!block) throw new Error("No yaml block found");
-  const raw = (0, import_obsidian3.parseYaml)(block[1]);
-  if (!raw || typeof raw.tag !== "string") throw new Error("It needs a tag");
-  return {
-    name,
-    order: typeof raw.order === "number" ? raw.order : 100,
-    tag: raw.tag.replace(/^#/, ""),
-    images: list(raw.images, "images").map((entry) => {
-      const [field, tab] = pair(entry, "images");
-      return { field, tab: tab == null ? "" : String(tab) };
-    }),
-    sections: list(raw.sections, "sections").map((entry) => {
-      const [heading, rows] = pair(entry, "sections");
-      return {
-        title: heading.replace(/[-+]$/, "").trim(),
-        closed: heading.endsWith("-"),
-        rows: list(rows, heading).map((row) => {
-          const [label, source] = pair(row, heading);
-          if (source && typeof source === "object") {
-            const { formula } = source;
-            return {
-              label,
-              source,
-              formula: formula == null ? void 0 : prepareFormula(formula)
-            };
-          }
-          return { label, source: { field: source == null ? label : String(source) } };
-        })
-      };
-    })
-  };
-}
-async function loadDesigns(app, folderPath) {
-  const designs = [];
-  const errors = [];
-  const folder = app.vault.getAbstractFileByPath((0, import_obsidian3.normalizePath)(folderPath));
-  if (folder instanceof import_obsidian3.TFolder) {
-    for (const file of folder.children) {
-      if (!(file instanceof import_obsidian3.TFile) || file.extension !== "md") continue;
-      try {
-        const design = parseDesign(file.basename, await app.vault.cachedRead(file));
-        designs.push(design);
-        for (const { label, formula } of design.sections.flatMap((section) => section.rows)) {
-          if (formula instanceof Error) errors.push(`${file.basename}, ${label}: ${formula.message}`);
-        }
-      } catch (error) {
-        errors.push(`${file.basename}: ${error.message}`);
-      }
+function readBox(box) {
+  const [title, ...lines] = box.split("\n").map((line) => line.trim());
+  const layout = title.match(TITLE);
+  if (!layout) return { problem: `The box's first line is unusual: ${title}` };
+  const extra = layout[1].split("|").flatMap((part) => part.trim().split(/\s+/)).find((word) => !LAYOUT.has(word));
+  if (extra) return { problem: `The box uses the layout option "${extra}"` };
+  const fields = [];
+  const images = [];
+  const tabs = [];
+  for (const line of lines) {
+    const text = line.replace(/^(?:>\s*)+/, "");
+    const image = text.match(/^`VIEW\[!\{([^{}]+)\}\]\[text\(renderMarkdown\)\]`$/);
+    const option = text.match(/^option\(\d+,\s*([^)]*)\),?$/);
+    const row = text.match(/^\|\s*\*\*[^*|]+\*\*\s*\|\s*`VIEW\[([^`]*)\]`\s*\|{1,2}$/);
+    if (image) images.push(image[1]);
+    else if (option) tabs.push(option[1].trim());
+    else if (row) {
+      for (const [, name] of row[1].matchAll(/\{([^{}]+)\}/g)) fields.push(name.replace(/^\["(.*)"\]$/, "$1"));
+    } else if (!/^(?:|#{1,6} .*|[|\s:-]+|```(?:meta-bind)?|INPUT\[select\(|class\(tabbed\)|\)\]|\[!tabbed-box\])$/.test(text)) {
+      return { problem: `The box has a line of its own: ${text}` };
     }
   }
-  designs.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
-  return { designs, errors };
+  return { fields, images, tabs };
+}
+function findLoss(fields, design, properties) {
+  const sources = design.sections.flatMap((section) => section.rows).map((row) => row.source);
+  const formulas = sources.map((source) => String(source.formula ?? ""));
+  const shown = new Set(sources.flatMap((source) => [source.note ? [] : source.field ?? [], source.or ?? []]).flat(2));
+  const inFormula = (name) => formulas.some((formula) => new RegExp(`(?<![\\w.-])${name.replace(/[^\w]/g, "\\$&")}(?![\\w.-])`).test(formula));
+  for (const field of fields) {
+    const [note, other] = field.split("#");
+    if (other !== void 0) {
+      const same = sources.some((source) => source.note === note && source.field === other);
+      if (!same && !(other === "currentYear" && inFormula("year"))) {
+        return `The old box shows ${other} from ${note}, but the ${design.name} design doesn't`;
+      }
+      continue;
+    }
+    const name = COPIES[field] ?? field;
+    if (shown.has(name) || inFormula(name) || isEmpty(findProperty(properties, name))) continue;
+    return `The old box shows ${name}, but the ${design.name} design doesn't`;
+  }
+  return null;
+}
+function convertTabs(images, tabs, design, properties) {
+  const names = new Map(design.images.map(({ field, tab }) => [field, tab || "Standard"]));
+  for (const image of images) {
+    const alternative = image.match(/^art(\d+)$/);
+    if (!names.has(image) && alternative) names.set(image, alternativeName(Number(alternative[1])));
+    if (!names.has(image)) return { problem: `The old box shows the image ${image}, but the ${design.name} design doesn't` };
+  }
+  if (!tabs.length && images.length < 2) return { line: "" };
+  if (tabs.length !== images.length) return { problem: "The box has a different number of tabs and images" };
+  if (tabs.every((tab, i) => tab === names.get(images[i]))) return { line: "" };
+  const order = [...names.keys()];
+  const real = images.every((image) => {
+    const value = properties[image];
+    return typeof value === "string" && value !== "" && !isPlaceholder(value);
+  });
+  if (!real || order.join() !== images.join()) return { problem: `The tabs have names of their own: ${tabs.join(", ")}` };
+  return { line: `tabs: [${tabs.map((tab) => JSON.stringify(tab)).join(", ")}]` };
+}
+function convertNote(text, properties, design) {
+  const boxes = [...text.matchAll(OLD_BOX)];
+  if (boxes.length !== 1) return { problem: boxes.length ? "The note has more than one old box" : "The note has no old box" };
+  if (/^```infobox\b/m.test(text)) return { problem: "The note already has a new infobox" };
+  const box = boxes[0];
+  const old = readBox(box[0]);
+  if ("problem" in old) return old;
+  const loss = findLoss(old.fields, design, properties);
+  if (loss) return { problem: loss };
+  const tabs = convertTabs(old.images, old.tabs, design, properties);
+  if ("problem" in tabs) return tabs;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const boxEnd = box.index + box[0].replace(/\r$/, "").length;
+  const insert = ["```infobox", ...tabs.line ? [tabs.line] : [], "```"].join(eol);
+  const edits = [{ start: box.index, end: boxEnd, insert }];
+  for (const [copy, original] of Object.entries(COPIES)) {
+    if (!isEmpty(properties[copy]) && isEmpty(properties[original])) {
+      return { problem: `${copy} has a value, but ${original} is empty` };
+    }
+  }
+  const frontmatter = text.match(/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m);
+  const frontEnd = frontmatter?.index === 0 ? frontmatter[0].length : 0;
+  for (const copy of Object.keys(COPIES)) {
+    const line = new RegExp(`^${copy}:[^\\n]*\\n(?:(?:[ \\t]+[^\\n]*|- [^\\n]*)\\n)*`, "m").exec(text.slice(0, frontEnd));
+    if (line) edits.push({ start: line.index, end: line.index + line[0].length, insert: "" });
+  }
+  let tail = text.length;
+  for (const block of [...text.matchAll(COPY_BLOCK)].reverse()) {
+    const code = block[1].replace(/\s+/g, " ").trim().match(COPY_CODE);
+    if (!code || COPIES[code[3]] !== code[1]) continue;
+    let start = block.index;
+    let end = start + block[0].length;
+    end += (text.slice(end, tail).match(/^\s*(?:\n|$)/) ?? [""])[0].length;
+    if (end >= tail) {
+      const above = text.slice(0, start).trimEnd().length;
+      const ending = text.slice(above, start).match(/^[ \t]*\r?\n/);
+      start = above + (ending ? ending[0].length : 0);
+      tail = start;
+    }
+    edits.push({ start, end, insert: "" });
+  }
+  edits.sort((a, b) => a.start - b.start);
+  const left = applyEdits(text, edits);
+  const stillUsed = Object.keys(COPIES).find((copy) => new RegExp(`\\b${copy}\\b`).test(left));
+  if (stillUsed) return { problem: `Something else in the note uses ${stillUsed}` };
+  return { edits };
+}
+function fingerprint(text) {
+  let a = 3735928559;
+  let b = 1103547991;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909);
+  b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909);
+  return `${text.length}-${(b >>> 0).toString(16)}${(a >>> 0).toString(16)}`;
 }
 
+// src/converter.ts
+var NO_DESIGN = "No matching design";
+var pause = () => new Promise((resolve) => window.setTimeout(resolve, 0));
+async function findOldBoxes(app, designs, designFolder, progress) {
+  const groups = /* @__PURE__ */ new Map();
+  const files = app.vault.getMarkdownFiles().filter((file) => {
+    if (file.path.startsWith(`${designFolder}/`)) return false;
+    const cache = app.metadataCache.getFileCache(file);
+    return !cache || cache.sections?.some((section) => section.type === "callout");
+  });
+  for (const [i, file] of files.entries()) {
+    if (i % 100 === 0) {
+      progress(i, files.length);
+      await pause();
+    }
+    const text = await app.vault.cachedRead(file);
+    if (!/^>[ \t]*\[!infobox/m.test(text)) continue;
+    const properties = app.metadataCache.getFileCache(file)?.frontmatter;
+    const design = properties && matchDesign(designs, properties);
+    const name = design?.name ?? NO_DESIGN;
+    const group = groups.get(name) ?? { ready: [], unsure: [] };
+    groups.set(name, group);
+    if (!design) {
+      const broken = !properties && /^---\r?\n(?!---)/.test(text);
+      group.unsure.push({ file, reason: broken ? "Obsidian can't read its properties" : "No design matches its tags" });
+      continue;
+    }
+    const result = convertNote(text, properties, design);
+    if ("problem" in result) group.unsure.push({ file, reason: result.problem });
+    else group.ready.push({ file, text, edits: result.edits });
+  }
+  return groups;
+}
+var Converter = class {
+  constructor(app, folder) {
+    this.app = app;
+    this.folder = folder;
+  }
+  async convert(type, notes, progress) {
+    const saved = {
+      type,
+      notes: notes.map(({ file, text, edits }) => ({
+        path: file.path,
+        before: fingerprint(text),
+        after: fingerprint(applyEdits(text, edits)),
+        edits: invertEdits(text, edits)
+      }))
+    };
+    const { adapter } = this.app.vault;
+    if (!await adapter.exists(this.folder)) await adapter.mkdir(this.folder);
+    const name = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+    await adapter.write((0, import_obsidian4.normalizePath)(`${this.folder}/${name}.json`), JSON.stringify(saved));
+    return this.change(
+      notes.map(({ file, text, edits }) => ({
+        path: file.path,
+        change: (current) => current === text ? applyEdits(current, edits) : null
+      })),
+      progress
+    );
+  }
+  /** The latest conversion that hasn't been undone. */
+  async last() {
+    const { adapter } = this.app.vault;
+    if (!await adapter.exists(this.folder)) return null;
+    const files = (await adapter.list(this.folder)).files.filter((path) => path.endsWith(".json")).sort();
+    for (const path of files.reverse()) {
+      try {
+        const saved = JSON.parse(await adapter.read(path));
+        if (!saved.undone) return { path, saved };
+      } catch (error) {
+        console.error(`Campaign Infobox: couldn't read ${path}`, error);
+      }
+    }
+    return null;
+  }
+  async undo(path, saved, progress) {
+    const result = await this.change(
+      saved.notes.map(({ path: path2, before, after, edits }) => ({
+        path: path2,
+        change: (current) => {
+          const now = fingerprint(current);
+          if (now === before) return current;
+          return now === after ? applyEdits(current, edits) : null;
+        }
+      })),
+      progress
+    );
+    await this.app.vault.adapter.write(path, JSON.stringify({ ...saved, undone: true }));
+    return result;
+  }
+  /** `change` gives a note's new text, or null to leave it alone because it isn't as expected. */
+  async change(notes, progress) {
+    const result = { done: 0, skipped: [] };
+    for (const [i, { path, change }] of notes.entries()) {
+      if (i % 10 === 0) {
+        progress(i, notes.length);
+        await pause();
+      }
+      const file = this.app.vault.getAbstractFileByPath(path);
+      let changed = false;
+      try {
+        if (file instanceof import_obsidian4.TFile) {
+          await this.app.vault.process(file, (current) => {
+            const next = change(current);
+            changed = next !== null;
+            return next ?? current;
+          });
+        }
+      } catch (error) {
+        changed = false;
+        console.error(`Campaign Infobox: couldn't change ${path}`, error);
+      }
+      if (changed) result.done++;
+      else result.skipped.push(path);
+    }
+    return result;
+  }
+};
+
+// src/convert-modal.ts
+var count = (number) => `${number} note${number === 1 ? "" : "s"}`;
+var ConvertModal = class extends import_obsidian5.Modal {
+  constructor(app, converter, designs, designFolder) {
+    super(app);
+    this.converter = converter;
+    this.designs = designs;
+    this.designFolder = designFolder;
+    this.groups = /* @__PURE__ */ new Map();
+    this.type = "";
+  }
+  onOpen() {
+    this.setTitle("Convert old infoboxes");
+    this.modalEl.addClass("cinfobox-convert");
+    void this.refresh();
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+  /** Replaces the window's contents with a message, which is updated as the work goes on. */
+  busy(message) {
+    this.contentEl.empty();
+    const line = this.contentEl.createEl("p", { text: message });
+    return (done, total) => line.setText(`${message} ${done} of ${total}`);
+  }
+  async refresh() {
+    if (!this.designs.length) {
+      this.contentEl.setText("There are no infobox designs to convert to. Import them in the settings first.");
+      return;
+    }
+    this.groups = await findOldBoxes(this.app, this.designs, this.designFolder, this.busy("Looking for old infoboxes\u2026"));
+    const last = await this.converter.last();
+    if (!this.groups.has(this.type)) this.type = "";
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl("p", {
+      text: "Swaps the old callout for the new infobox block, and removes the hidden blocks and copied properties it needed. Back up your vault first."
+    });
+    if (last) {
+      const { path, saved } = last;
+      new import_obsidian5.Setting(contentEl).setName("Undo the last conversion").setDesc(`${saved.type}, ${count(saved.notes.length)}. Notes you've edited since are left alone.`).addButton(
+        (button) => button.setButtonText("Undo").onClick(
+          () => this.work("Undoing\u2026", "Undid", (progress) => this.converter.undo(path, saved, progress))
+        )
+      );
+    }
+    if (!this.groups.size) {
+      contentEl.createEl("p", { text: "There are no old infoboxes left." });
+      return;
+    }
+    const names = [...this.designs.map((design) => design.name), NO_DESIGN].filter((name) => this.groups.has(name));
+    const body = createDiv();
+    new import_obsidian5.Setting(contentEl).setName("Type of note").addDropdown((dropdown) => {
+      dropdown.addOption("", "Choose a type");
+      for (const name of names) {
+        const { ready, unsure } = this.groups.get(name);
+        dropdown.addOption(name, `${name} (${ready.length + unsure.length})`);
+      }
+      dropdown.setValue(this.type).onChange((name) => {
+        this.type = name;
+        this.showType(body);
+      });
+    });
+    contentEl.append(body);
+    this.showType(body);
+  }
+  showType(body) {
+    body.empty();
+    const group = this.groups.get(this.type);
+    if (!group) return;
+    if (group.unsure.length) {
+      body.createEl("h4", { text: `${count(group.unsure.length)} to check by hand` });
+      body.createEl("p", { cls: "setting-item-description", text: "These won't be changed." });
+      const list3 = body.createEl("ul");
+      for (const { file, reason } of group.unsure) {
+        const item = list3.createEl("li");
+        this.link(item, file);
+        item.appendText(`: ${reason}`);
+      }
+    }
+    if (!group.ready.length) return;
+    const chosen = new Set(group.ready);
+    body.createEl("h4", { text: `${count(group.ready.length)} ready to convert` });
+    body.createEl("p", { cls: "setting-item-description", text: "Select a note's name to see its changes." });
+    const boxes = [];
+    const update = () => {
+      convert.setText(`Convert ${count(chosen.size)}`);
+      convert.disabled = !chosen.size;
+      all.checked = chosen.size === group.ready.length;
+      all.indeterminate = chosen.size > 0 && !all.checked;
+    };
+    const allLabel = body.createEl("label", { cls: "cinfobox-convert-all" });
+    const all = allLabel.createEl("input", { type: "checkbox" });
+    allLabel.appendText("All");
+    all.addEventListener("change", () => {
+      for (const [i, note] of group.ready.entries()) {
+        boxes[i].checked = all.checked;
+        if (all.checked) chosen.add(note);
+        else chosen.delete(note);
+      }
+      update();
+    });
+    const list2 = body.createDiv({ cls: "cinfobox-convert-list" });
+    for (const note of group.ready) {
+      const row = list2.createDiv({ cls: "cinfobox-convert-note" });
+      const box = row.createEl("input", { type: "checkbox", attr: { "aria-label": note.file.basename } });
+      box.checked = true;
+      boxes.push(box);
+      box.addEventListener("change", () => {
+        if (box.checked) chosen.add(note);
+        else chosen.delete(note);
+        update();
+      });
+      const details = row.createEl("details");
+      details.createEl("summary", { text: note.file.path });
+      details.addEventListener("toggle", () => this.showChanges(details, note), { once: true });
+    }
+    const buttons = body.createDiv({ cls: "modal-button-container" });
+    const convert = buttons.createEl("button", { cls: "mod-cta" });
+    convert.addEventListener("click", () => {
+      const notes = group.ready.filter((note) => chosen.has(note));
+      const type = this.type;
+      void this.work("Converting\u2026", "Converted", (progress) => this.converter.convert(type, notes, progress));
+    });
+    update();
+  }
+  showChanges(details, { text, edits }) {
+    const changes = details.createEl("pre");
+    for (const { start, end, insert } of edits) {
+      const removed = text.slice(start, end).replace(/\r/g, "").replace(/\n$/, "");
+      for (const line of removed.split("\n")) changes.createDiv({ cls: "cinfobox-removed", text: `- ${line}` });
+      if (insert) for (const line of insert.split(/\r?\n/)) changes.createDiv({ cls: "cinfobox-added", text: `+ ${line}` });
+    }
+  }
+  link(parent, file) {
+    const link = parent.createEl("a", { text: file.basename, href: "#" });
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.close();
+      void this.app.workspace.getLeaf("tab").openFile(file);
+    });
+  }
+  async work(message, finished, job) {
+    try {
+      const { done, skipped } = await job(this.busy(message));
+      const left = skipped.length ? ` Left ${count(skipped.length)} alone, as they'd changed or moved: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? " and more" : ""}.` : "";
+      if (skipped.length) console.warn("Campaign Infobox: notes left alone", skipped);
+      new import_obsidian5.Notice(`${finished} ${count(done)}.${left}`, skipped.length ? 0 : void 0);
+    } catch (error) {
+      console.error("Campaign Infobox: conversion failed", error);
+      new import_obsidian5.Notice(`That didn't work: ${error.message}`, 0);
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 500));
+    if (this.contentEl.isConnected) await this.refresh();
+  }
+};
+
 // src/import.ts
-var import_obsidian4 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var REPO = "Gizmo73/obsidian-infobox";
 async function downloadDesigns() {
   const api = `https://api.github.com/repos/${REPO}`;
-  const commit = (await (0, import_obsidian4.requestUrl)(`${api}/commits/main`)).json.sha;
-  const files = (await (0, import_obsidian4.requestUrl)(`${api}/contents/designs?ref=${commit}`)).json;
+  const commit = (await (0, import_obsidian6.requestUrl)(`${api}/commits/main`)).json.sha;
+  const files = (await (0, import_obsidian6.requestUrl)(`${api}/contents/designs?ref=${commit}`)).json;
   return Promise.all(
-    files.filter((file) => file.type === "file" && /^[^\\/]+\.md$/.test(file.name)).map(async (file) => ({ name: file.name, text: (await (0, import_obsidian4.requestUrl)(file.download_url)).text }))
+    files.filter((file) => file.type === "file" && /^[^\\/]+\.md$/.test(file.name)).map(async (file) => ({ name: file.name, text: (await (0, import_obsidian6.requestUrl)(file.download_url)).text }))
   );
 }
 async function importDesigns(app, folder) {
@@ -561,25 +1002,25 @@ async function importDesigns(app, folder) {
     let added = 0;
     const different = [];
     for (const { name, text } of downloaded) {
-      const path = (0, import_obsidian4.normalizePath)(`${folder}/${name}`);
+      const path = (0, import_obsidian6.normalizePath)(`${folder}/${name}`);
       const file = app.vault.getAbstractFileByPath(path);
       if (!file) {
         await app.vault.create(path, text);
         added++;
-      } else if (file instanceof import_obsidian4.TFile && await app.vault.read(file) !== text) {
+      } else if (file instanceof import_obsidian6.TFile && await app.vault.read(file) !== text) {
         different.push({ file, text });
       }
     }
-    new import_obsidian4.Notice(
+    new import_obsidian6.Notice(
       added ? `Added ${added} infobox design${added === 1 ? "" : "s"} to ${folder}.` : "No new infobox designs to add."
     );
     if (different.length) new ReplaceModal(app, different).open();
   } catch (error) {
     console.error("Campaign Infobox: import failed", error);
-    new import_obsidian4.Notice(`Couldn't import the infobox designs: ${error.message}`);
+    new import_obsidian6.Notice(`Couldn't import the infobox designs: ${error.message}`);
   }
 }
-var ReplaceModal = class extends import_obsidian4.Modal {
+var ReplaceModal = class extends import_obsidian6.Modal {
   constructor(app, different) {
     super(app);
     this.different = different;
@@ -591,11 +1032,11 @@ var ReplaceModal = class extends import_obsidian4.Modal {
     });
     const list2 = this.contentEl.createEl("ul");
     for (const { file } of this.different) list2.createEl("li", { text: file.basename });
-    new import_obsidian4.Setting(this.contentEl).addButton((button) => button.setButtonText("Keep mine").setCta().onClick(() => this.close())).addButton(
+    new import_obsidian6.Setting(this.contentEl).addButton((button) => button.setButtonText("Keep mine").setCta().onClick(() => this.close())).addButton(
       (button) => button.setButtonText("Replace").setWarning().onClick(async () => {
         this.close();
         for (const { file, text } of this.different) await this.app.vault.modify(file, text);
-        new import_obsidian4.Notice(`Replaced ${this.different.length} infobox design${this.different.length === 1 ? "" : "s"}.`);
+        new import_obsidian6.Notice(`Replaced ${this.different.length} infobox design${this.different.length === 1 ? "" : "s"}.`);
       })
     );
   }
@@ -606,7 +1047,7 @@ var ReplaceModal = class extends import_obsidian4.Modal {
 
 // src/main.ts
 var DEFAULTS = { designFolder: "Infobox designs", yearNote: "Vault Hub" };
-var InfoboxPlugin = class extends import_obsidian5.Plugin {
+var InfoboxPlugin = class extends import_obsidian7.Plugin {
   constructor() {
     super(...arguments);
     this.settings = { ...DEFAULTS };
@@ -622,9 +1063,14 @@ var InfoboxPlugin = class extends import_obsidian5.Plugin {
     this.registerMarkdownCodeBlockProcessor("infobox", (code, el, ctx) => {
       ctx.addChild(new Infobox(el, this, ctx.sourcePath, code));
     });
+    this.addCommand({
+      id: "convert-old-infoboxes",
+      name: "Convert old infoboxes",
+      callback: () => this.openConverter()
+    });
     this.app.workspace.onLayoutReady(() => {
       void this.reloadDesigns();
-      const reload = (0, import_obsidian5.debounce)(() => void this.reloadDesigns(), 300, true);
+      const reload = (0, import_obsidian7.debounce)(() => void this.reloadDesigns(), 300, true);
       const check = (path) => {
         if (path.startsWith(`${this.settings.designFolder}/`)) reload();
       };
@@ -640,6 +1086,10 @@ var InfoboxPlugin = class extends import_obsidian5.Plugin {
       );
     });
   }
+  openConverter() {
+    const folder = `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/conversions`;
+    new ConvertModal(this.app, new Converter(this.app, folder), this.designs, this.settings.designFolder).open();
+  }
   async reloadDesigns() {
     const { designs, errors } = await loadDesigns(this.app, this.settings.designFolder);
     this.designs = designs;
@@ -648,7 +1098,7 @@ var InfoboxPlugin = class extends import_obsidian5.Plugin {
     for (const box of this.boxes) box.draw(true);
   }
   async setDesignFolder(value) {
-    const path = value.trim() ? (0, import_obsidian5.normalizePath)(value.trim()) : "";
+    const path = value.trim() ? (0, import_obsidian7.normalizePath)(value.trim()) : "";
     this.settings.designFolder = path && path !== "/" ? path : DEFAULTS.designFolder;
     await this.saveData(this.settings);
     await this.reloadDesigns();
@@ -659,7 +1109,7 @@ var InfoboxPlugin = class extends import_obsidian5.Plugin {
     for (const box of this.boxes) box.draw();
   }
 };
-var InfoboxSettings = class extends import_obsidian5.PluginSettingTab {
+var InfoboxSettings = class extends import_obsidian7.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -667,7 +1117,7 @@ var InfoboxSettings = class extends import_obsidian5.PluginSettingTab {
   display() {
     const { containerEl, plugin } = this;
     containerEl.empty();
-    new import_obsidian5.Setting(containerEl).setName("Design folder").setDesc("The folder in your vault that holds the infobox designs, one note each.").addText((text) => {
+    new import_obsidian7.Setting(containerEl).setName("Design folder").setDesc("The folder in your vault that holds the infobox designs, one note each.").addText((text) => {
       text.setPlaceholder(DEFAULTS.designFolder).setValue(plugin.settings.designFolder);
       text.onChange((value) => void plugin.setDesignFolder(value));
       new FolderSuggest(this.app, text.inputEl, (path) => {
@@ -675,7 +1125,7 @@ var InfoboxSettings = class extends import_obsidian5.PluginSettingTab {
         void plugin.setDesignFolder(path);
       });
     });
-    new import_obsidian5.Setting(containerEl).setName("Import designs").setDesc("Download the design notes from the plugin's GitHub repo into the design folder. It asks before replacing any of yours.").addButton(
+    new import_obsidian7.Setting(containerEl).setName("Import designs").setDesc("Download the design notes from the plugin's GitHub repo into the design folder. It asks before replacing any of yours.").addButton(
       (button) => button.setButtonText("Import").onClick(async () => {
         button.setDisabled(true);
         await importDesigns(this.app, plugin.settings.designFolder);
@@ -683,9 +1133,10 @@ var InfoboxSettings = class extends import_obsidian5.PluginSettingTab {
         this.display();
       })
     );
-    new import_obsidian5.Setting(containerEl).setName("Campaign years note").setDesc("The note with the current year of each campaign, in properties such as year-LiS. The ending matches the campaign's tag.").addText(
+    new import_obsidian7.Setting(containerEl).setName("Campaign years note").setDesc("The note with the current year of each campaign, in properties such as year-LiS. The ending matches the campaign's tag.").addText(
       (text) => text.setPlaceholder(DEFAULTS.yearNote).setValue(plugin.settings.yearNote).onChange((value) => void plugin.setYearNote(value))
     );
+    new import_obsidian7.Setting(containerEl).setName("Convert old infoboxes").setDesc("Swap the old infobox callouts for the new block, one type of note at a time. You see the changes first, and can undo them.").addButton((button) => button.setButtonText("Open").onClick(() => plugin.openConverter()));
     const status = containerEl.createDiv({ cls: "setting-item-description" });
     status.createEl("p", {
       text: plugin.designs.length ? `Designs in use: ${plugin.designs.map((design) => design.name).join(", ")}.` : "No designs in this folder yet."
@@ -697,7 +1148,7 @@ var InfoboxSettings = class extends import_obsidian5.PluginSettingTab {
     }
   }
 };
-var FolderSuggest = class extends import_obsidian5.AbstractInputSuggest {
+var FolderSuggest = class extends import_obsidian7.AbstractInputSuggest {
   constructor(app, input, choose) {
     super(app, input);
     this.choose = choose;

@@ -1,4 +1,4 @@
-import { parseYaml, TFile, TFolder, normalizePath } from "obsidian";
+import { parseFrontMatterTags, parseYaml, TFile, TFolder, normalizePath } from "obsidian";
 import type { App } from "obsidian";
 import { parseFormula, type Formula } from "./formula";
 
@@ -90,6 +90,12 @@ export function parseDesign(name: string, text: string): Design {
 			};
 		}),
 	};
+}
+
+/** The first design, in order, whose tag the note has. */
+export function matchDesign(designs: Design[], properties: Record<string, unknown>): Design | undefined {
+	const tags = (parseFrontMatterTags(properties) ?? []).map((tag) => tag.slice(1).toLowerCase());
+	return designs.find((design) => tags.includes(design.tag.toLowerCase()));
 }
 
 export async function loadDesigns(app: App, folderPath: string) {

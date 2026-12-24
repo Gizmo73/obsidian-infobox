@@ -118,7 +118,7 @@ The current box, using the plugin's own class names. It follows `--campaign-colo
 
 ## Moving over 1,817 notes
 
-A command, with a button for it in the plugin's settings. It works on one type at a time, shows its changes first, and can undo them. Not built yet.
+A command, with a button for it in the plugin's settings. It works on one type at a time, shows its changes first, and can undo them. It does steps 3 to 5. A dry run on copies of all 1,836 notes with an old box, templates included, converts 1,811 and lists 25 to do by hand.
 
 1. Fix the 19 notes with broken properties, and the wrong field names in the Deity, Vehicle, Point of Interest, Geography and Landmass templates.
 2. Add `LiS` to the 88 untagged NPCs, as a previewed step.

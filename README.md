@@ -65,6 +65,17 @@ Each note in the design folder is one design, and its `yaml` block says what the
 
 **Import** adds any designs you don't have. If yours differ from the repo's, it asks before replacing them.
 
+## Convert old infoboxes
+
+**Convert old infoboxes**, in the settings or the command palette, swaps the old callouts for the new block, one type of note at a time.
+
+- It lists every note first. Select a note's name to see its changes, and untick any to leave out.
+- It also removes the hidden blocks and `*_display` properties the old box needed. Nothing else in the note changes.
+- Notes it isn't sure about are listed with the reason, and never changed.
+- **Undo** puts the last conversion back, then the one before it. Notes edited since are left alone. The undo data is kept in the plugin's folder, so removing the plugin deletes it.
+
+Back up your vault first.
+
 ## Build
 
 ```

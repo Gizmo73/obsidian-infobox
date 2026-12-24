@@ -1,17 +1,9 @@
 import { Keymap, MarkdownRenderChild, parseFrontMatterTags, parseYaml, TFile } from "obsidian";
 import type InfoboxPlugin from "./main";
-import type { Design, Row, Section, Source } from "./designs";
+import { matchDesign, type Design, type Row, type Section, type Source } from "./designs";
 import { campaignYear, findProperty } from "./formula";
 import { findStatblock } from "./statblock";
-
-const isEmpty = (value: unknown): boolean =>
-	value == null || value === "" || (Array.isArray(value) && value.every(isEmpty));
-
-/** `[[path|text]]` or `![[path|text]]`, when that is the whole value. */
-function parseLink(value: unknown): { path: string; text: string } | null {
-	const match = typeof value === "string" && value.trim().match(/^!?\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/);
-	return match ? { path: match[1].trim(), text: (match[2] ?? "").trim() } : null;
-}
+import { alternativeName, isEmpty, isPlaceholder, parseLink } from "./values";
 
 interface Picture {
 	tab: string;
@@ -71,9 +63,8 @@ export class Infobox extends MarkdownRenderChild {
 			return designs.find((d) => d.name.toLowerCase() === name) ?? `There's no infobox design called "${wanted}".`;
 		}
 		if (!designs.length) return "No infobox designs found. Import them in the Campaign Infobox settings.";
-		const tags = (parseFrontMatterTags(properties) ?? []).map((tag) => tag.slice(1).toLowerCase());
 		return (
-			designs.find((d) => tags.includes(d.tag.toLowerCase())) ??
+			matchDesign(designs, properties) ??
 			"No infobox design matches this note's tags."
 		);
 	}
@@ -189,12 +180,10 @@ export class Infobox extends MarkdownRenderChild {
 			.sort((a, b) => a - b);
 		if (design.images.length) {
 			for (const number of extras) {
-				pictures.push({ field: `art${number}`, tab: number > 1 ? `Alternative ${number}` : "Alternative" });
+				pictures.push({ field: `art${number}`, tab: alternativeName(number) });
 			}
 		}
 
-		const isPlaceholder = (value: string) =>
-			/^placeholder/i.test((parseLink(value)?.path ?? value).split("/").pop() ?? "");
 		const filled = pictures
 			.map(({ field, tab }) => ({ tab, value: own[field] }))
 			.filter((picture): picture is Picture => typeof picture.value === "string" && picture.value.trim() !== "");

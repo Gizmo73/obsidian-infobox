@@ -1,6 +1,8 @@
 import { AbstractInputSuggest, debounce, normalizePath, Plugin, PluginSettingTab, Setting } from "obsidian";
 import type { App, TFolder } from "obsidian";
 import { Infobox } from "./box";
+import { ConvertModal } from "./convert-modal";
+import { Converter } from "./converter";
 import { loadDesigns, type Design } from "./designs";
 import { importDesigns } from "./import";
 
@@ -22,6 +24,12 @@ export default class InfoboxPlugin extends Plugin {
 			ctx.addChild(new Infobox(el, this, ctx.sourcePath, code));
 		});
 
+		this.addCommand({
+			id: "convert-old-infoboxes",
+			name: "Convert old infoboxes",
+			callback: () => this.openConverter(),
+		});
+
 		this.app.workspace.onLayoutReady(() => {
 			void this.reloadDesigns();
 			const reload = debounce(() => void this.reloadDesigns(), 300, true);
@@ -39,6 +47,11 @@ export default class InfoboxPlugin extends Plugin {
 				}),
 			);
 		});
+	}
+
+	openConverter() {
+		const folder = `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/conversions`;
+		new ConvertModal(this.app, new Converter(this.app, folder), this.designs, this.settings.designFolder).open();
 	}
 
 	async reloadDesigns() {
@@ -108,6 +121,11 @@ class InfoboxSettings extends PluginSettingTab {
 					.setValue(plugin.settings.yearNote)
 					.onChange((value) => void plugin.setYearNote(value)),
 			);
+
+		new Setting(containerEl)
+			.setName("Convert old infoboxes")
+			.setDesc("Swap the old infobox callouts for the new block, one type of note at a time. You see the changes first, and can undo them.")
+			.addButton((button) => button.setButtonText("Open").onClick(() => plugin.openConverter()));
 
 		const status = containerEl.createDiv({ cls: "setting-item-description" });
 		status.createEl("p", {
