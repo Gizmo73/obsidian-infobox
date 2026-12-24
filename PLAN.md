@@ -141,4 +141,4 @@ Still to check: the real vault with its own snippets, and a real phone.
 
 Known problem: in Live Preview, scrolling down can make the box vanish just before its end leaves the screen, and the page jumps. Obsidian stops drawing the block once its line is far enough above the screen. The old callout does the same.
 
-On Minimal, the box sits at the edge of the pane in Live Preview, and at the edge of the text in Reading view. A copy of the old callout does the same in Live Preview. To decide: leave it, or line it up with the text in both. **?**
+With readable line length on, Minimal puts the box at the edge of the pane in Live Preview, not the edge of the text. The vault looks to have it off, so both views match and nothing needs changing.

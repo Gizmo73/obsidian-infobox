@@ -23,6 +23,12 @@ body:not(.is-phone) .markdown-source-view.mod-cm6 .cm-embed-block:has(> .block-l
 	display: inline;
 }
 
+/* Underlined headings would otherwise run up to the box. This keeps them clear of its margin. */
+.cm-content:has(.cinfobox) > .HyperMD-header:not(.HyperMD-header-1),
+.markdown-preview-section:has(.cinfobox) > div > :is(h2, h3, h4, h5, h6) {
+	display: flow-root;
+}
+
 .cinfobox-tabs {
 	display: flex;
 	margin-bottom: 8px;
