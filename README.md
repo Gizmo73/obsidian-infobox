@@ -6,9 +6,11 @@ An Obsidian plugin that draws an infobox beside a note from its properties. Made
 
 ## Install
 
+With BRAT, add `Gizmo73/obsidian-infobox` as a beta plugin, then do steps 3 and 4. Or by hand:
+
 1. Make a folder called `campaign-infobox` in the vault's `.obsidian/plugins`.
-2. Put `main.js`, `manifest.json` and `styles.css` from this repo in it.
-3. Restart Obsidian, then turn on **Campaign Infobox** in Settings → Community plugins.
+2. Put `main.js`, `manifest.json` and `styles.css` from this repo in it, and restart Obsidian.
+3. Turn on **Campaign Infobox** in Settings → Community plugins.
 4. In its settings, choose a design folder and select **Import**.
 
 ## Use
@@ -37,3 +39,10 @@ Each note in the design folder is one design, and its `yaml` block says what the
 npm install
 npm run build
 ```
+
+## Release
+
+1. Set the new version in `manifest.json` and `package.json`, and push it to `main`.
+2. Tag it with the same number, such as `0.2.0` with no `v`, or publish a GitHub release with that new tag.
+
+The Release workflow then builds the plugin and attaches the files BRAT needs. To redo a version, run the workflow from the Actions tab and enter its tag.
