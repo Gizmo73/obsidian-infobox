@@ -2,7 +2,7 @@
 
 An Obsidian plugin that draws an infobox beside a note from its properties. Made for my own vault. [PLAN.md](PLAN.md) has the full plan.
 
-**This is an early test build**, for checking that text wraps beside the box. It shows properties, links, one image with its caption, and sections that open and close. Image tabs, calculated rows and reading statblocks aren't built yet.
+**This is an early test build**, for checking that text wraps beside the box. It shows properties, links, images with captions and tabs, and sections that open and close. Calculated rows and reading statblocks aren't built yet.
 
 ## Install
 
@@ -23,6 +23,13 @@ Add an empty `infobox` code block to the top of a note:
 ````
 
 The design is chosen by the note's tag. To pick one yourself, put `design: NPC` inside the block.
+
+### Images
+
+- Two or more real images get tabs. Images whose names start with `Placeholder` don't count.
+- Any note can hold more alternatives in `art1`, `art2` and so on.
+- The link's text is the caption: `art1: "[[Mask.png|In disguise]]"`.
+- To name the tabs in one note, list them in the order they show: `tabs: [Standard, Disguise]` inside the block.
 
 ## Designs
 

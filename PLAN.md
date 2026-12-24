@@ -80,7 +80,7 @@ sections:
 - Tabs appear when a note has two or more real images. `Placeholder*` images don't count.
 - With one real image, only that shows. With none, the first placeholder shows.
 - The link's text is the caption, shown under its image: `art1: "[[Grimtooth.png|Disguised as a bugbear]]"`.
-- More alternatives go in `art2`, `art3` and so on. **?**
+- Any note can hold more alternatives in `art1`, `art2` and so on. **?**
 - Tabs have short names from the design (Standard, Alternative, Alternative 2; Symbol and Portrait for deities). A note can rename its own in the code block: `tabs: [Standard, Disguise]`. **?**
 - If the tabs are wider than the box, the row of tabs scrolls sideways.
 

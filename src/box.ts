@@ -11,8 +11,15 @@ function parseLink(value: unknown): { path: string; text: string } | null {
 	return match ? { path: match[1].trim(), text: (match[2] ?? "").trim() } : null;
 }
 
+interface Picture {
+	tab: string;
+	value: string;
+}
+
 export class Infobox extends MarkdownRenderChild {
 	private drawn = "";
+	/** Which image is showing. Kept while the box redraws, but not saved. */
+	private tab = 0;
 	/** Other notes whose properties this box shows. */
 	private readsFrom = new Set<string>();
 
@@ -43,14 +50,8 @@ export class Infobox extends MarkdownRenderChild {
 		return this.plugin.app.metadataCache.getCache(path)?.frontmatter ?? {};
 	}
 
-	private findDesign(properties: Record<string, unknown>): Design | string {
+	private findDesign(properties: Record<string, unknown>, wanted: unknown): Design | string {
 		const { designs } = this.plugin;
-		let wanted: unknown;
-		try {
-			wanted = parseYaml(this.code)?.design;
-		} catch {
-			return "The text in this infobox block isn't valid YAML.";
-		}
 		if (wanted) {
 			const name = String(wanted).toLowerCase();
 			return designs.find((d) => d.name.toLowerCase() === name) ?? `There's no infobox design called "${wanted}".`;
@@ -82,7 +83,14 @@ export class Infobox extends MarkdownRenderChild {
 	/** Skips the work when nothing the box shows has changed, unless `force` is set. */
 	draw(force = false) {
 		const own = this.properties(this.sourcePath);
-		const design = this.findDesign(own);
+		let options: { design?: unknown; tabs?: unknown } = {};
+		let design: Design | string;
+		try {
+			options = parseYaml(this.code) ?? {};
+			design = this.findDesign(own, options.design);
+		} catch {
+			design = "The text in this infobox block isn't valid YAML.";
+		}
 		this.readsFrom.clear();
 
 		if (typeof design === "string") {
@@ -92,7 +100,7 @@ export class Infobox extends MarkdownRenderChild {
 			return;
 		}
 
-		const image = this.pickImage(design, own);
+		const images = this.pickImages(design, own, options.tabs);
 		const sections = design.sections
 			.map((section) => ({
 				section,
@@ -106,13 +114,13 @@ export class Infobox extends MarkdownRenderChild {
 			}))
 			.filter(({ rows }) => rows.length > 0);
 
-		const drawn = JSON.stringify([design.name, image, sections]);
+		const drawn = JSON.stringify([design.name, images, sections]);
 		if (!force && drawn === this.drawn) return;
 		this.drawn = drawn;
 
 		this.containerEl.empty();
 		const box = this.containerEl.createDiv({ cls: "cinfobox" });
-		if (image) this.drawImage(box, image);
+		this.drawImages(box, images);
 		for (const { section, rows } of sections) {
 			const table = this.drawSection(box, section);
 			for (const row of rows) {
@@ -125,17 +133,66 @@ export class Infobox extends MarkdownRenderChild {
 		}
 	}
 
-	/** The first real image, or else the first placeholder. */
-	private pickImage(design: Design, own: Record<string, unknown>): string | null {
-		const images = design.images
-			.map(({ field }) => own[field])
-			.filter((value): value is string => typeof value === "string" && value !== "");
+	/** Every real image, or else the first placeholder on its own. */
+	private pickImages(design: Design, own: Record<string, unknown>, names: unknown): Picture[] {
+		const pictures = design.images.map(({ field, tab }) => ({ field, tab: tab || "Standard" }));
+		// Any note can hold more alternatives in art1, art2 and so on.
+		const extras = Object.keys(own)
+			.filter((field) => /^art\d+$/.test(field) && !pictures.some((picture) => picture.field === field))
+			.map((field) => Number(field.slice(3)))
+			.sort((a, b) => a - b);
+		if (design.images.length) {
+			for (const number of extras) {
+				pictures.push({ field: `art${number}`, tab: number > 1 ? `Alternative ${number}` : "Alternative" });
+			}
+		}
+
 		const isPlaceholder = (value: string) =>
 			/^placeholder/i.test((parseLink(value)?.path ?? value).split("/").pop() ?? "");
-		return images.find((value) => !isPlaceholder(value)) ?? images[0] ?? null;
+		const filled = pictures
+			.map(({ field, tab }) => ({ tab, value: own[field] }))
+			.filter((picture): picture is Picture => typeof picture.value === "string" && picture.value.trim() !== "");
+		const real = filled.filter(({ value }) => !isPlaceholder(value));
+		const shown = real.length ? real : filled.slice(0, 1);
+
+		const custom = Array.isArray(names) ? names : [];
+		return shown.map(({ tab, value }, i) => ({ tab: isEmpty(custom[i]) ? tab : String(custom[i]), value }));
 	}
 
-	private drawImage(box: HTMLElement, value: string) {
+	private drawImages(box: HTMLElement, images: Picture[]) {
+		if (images.length < 2) {
+			if (images.length) this.drawImage(box, images[0].value);
+			return;
+		}
+		// The attribute stops Obsidian opening a sidebar when the tabs are swiped on a phone.
+		const bar = box.createDiv({ cls: "cinfobox-tabs", attr: { role: "tablist", "data-ignore-swipe": "true" } });
+		const tabs = images.map(({ tab }) => bar.createDiv({ cls: "cinfobox-tab", text: tab, attr: { role: "tab" } }));
+		const panels = images.map(({ value }) => this.drawImage(box, value));
+
+		const show = (chosen: number) => {
+			this.tab = chosen;
+			tabs.forEach((tab, i) => {
+				tab.setAttribute("aria-selected", String(i === chosen));
+				tab.tabIndex = i === chosen ? 0 : -1;
+			});
+			panels.forEach((panel, i) => panel.toggle(i === chosen));
+		};
+		tabs.forEach((tab, i) => {
+			tab.addEventListener("click", () => show(i));
+			tab.addEventListener("keydown", (event) => {
+				const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+				if (!step) return;
+				event.preventDefault();
+				event.stopPropagation();
+				const next = (i + step + tabs.length) % tabs.length;
+				show(next);
+				tabs[next].focus();
+			});
+		});
+		show(this.tab < images.length ? this.tab : 0);
+	}
+
+	private drawImage(box: HTMLElement, value: string): HTMLElement {
 		const { app } = this.plugin;
 		const link = parseLink(value);
 		const path = link?.path ?? value;
@@ -145,6 +202,7 @@ export class Infobox extends MarkdownRenderChild {
 		if (src) figure.createEl("img", { attr: { src, alt: link?.text ?? "" } });
 		else figure.createDiv({ cls: "cinfobox-later", text: `Image not found: ${path}` });
 		if (link?.text) figure.createEl("figcaption", { text: link.text });
+		return figure;
 	}
 
 	private drawSection(box: HTMLElement, section: Section): HTMLElement {
