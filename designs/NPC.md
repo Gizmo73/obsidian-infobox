@@ -20,8 +20,7 @@ sections:
   - Family-:
       - Mother: mother
       - Father: father
-      - Spouse: spouse
-      - Married: married
+      - Married: { lineage: marriages }
       - Raised by: raised by
   - Info:
       - Languages: languages

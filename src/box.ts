@@ -1,7 +1,8 @@
-import { Keymap, MarkdownRenderChild, parseFrontMatterTags, parseYaml, TFile } from "obsidian";
+import { debounce, Keymap, MarkdownRenderChild, parseFrontMatterTags, parseYaml, TFile } from "obsidian";
 import type InfoboxPlugin from "./main";
 import { matchDesign, type Design, type Row, type Section, type Source } from "./designs";
 import { campaignYear, findProperty } from "./formula";
+import { findLineage, listMarriages } from "./lineage";
 import { findStatblock } from "./statblock";
 import { alternativeName, isEmpty, isPlaceholder, parseLink } from "./values";
 
@@ -18,6 +19,10 @@ export class Infobox extends MarkdownRenderChild {
 	private statblock: ReturnType<typeof findStatblock> | undefined;
 	/** Other notes whose properties this box shows. */
 	private readsFrom = new Set<string>();
+	/** Set once the box shows marriages, which can change when someone else's note does. */
+	private lineage: ReturnType<typeof findLineage> = null;
+	private stopLineage = () => {};
+	private drawSoon = debounce(() => this.draw(), 300, true);
 
 	constructor(
 		container: HTMLElement,
@@ -42,6 +47,18 @@ export class Infobox extends MarkdownRenderChild {
 
 	onunload() {
 		this.plugin.boxes.delete(this);
+		this.stopLineage();
+		this.drawSoon.cancel();
+	}
+
+	private marriages(own: Record<string, unknown>): string[] {
+		const lineage = findLineage(this.plugin.app);
+		if (lineage !== this.lineage) {
+			this.stopLineage();
+			this.lineage = lineage;
+			this.stopLineage = lineage?.subscribe(() => this.drawSoon()) ?? (() => {});
+		}
+		return listMarriages(lineage, this.sourcePath, own);
 	}
 
 	private async loadStatblock() {
@@ -75,6 +92,10 @@ export class Infobox extends MarkdownRenderChild {
 			if (!file) return null;
 			this.readsFrom.add(file.path);
 			return this.properties(file.path)[source.field ?? ""];
+		}
+		if (source.lineage) {
+			if (source.lineage !== "marriages") throw new Error(`"lineage" can only be "marriages"`);
+			return this.marriages(own);
 		}
 		if (source.field) return own[source.field];
 		if (source.statblock) {

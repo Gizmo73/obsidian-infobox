@@ -48,6 +48,7 @@ Each note in the design folder is one design, and its `yaml` block says what the
 
 - `statblock` reads the first `statblock` code block in the same note. If it doesn't have the value, `or` gives the properties to use instead.
 - `note` and `field` read a property of another note.
+- `{ lineage: marriages }` lists who the person married, such as "1410 to Ann", from the [Lineage Family Tree](https://github.com/Gizmo73/obsidian-lineage) plugin. It includes marriages recorded only on the other person's note. Without Lineage, it uses the note's own `spouse` and `married`.
 
 ### Calculated rows
 
@@ -65,14 +66,19 @@ Each note in the design folder is one design, and its `yaml` block says what the
 
 **Import** adds any designs you don't have. If yours differ from the repo's, it asks before replacing them.
 
-## Convert old infoboxes
+## Change many notes at once
 
-**Convert old infoboxes**, in the settings or the command palette, swaps the old callouts for the new block, one type of note at a time.
+There are three jobs, in the settings and the command palette. Do them in this order:
 
-- It lists every note first. Select a note's name to see its changes, and untick any to leave out.
-- It also removes the hidden blocks and `*_display` properties the old box needed. Nothing else in the note changes.
-- Notes it isn't sure about are listed with the reason, and never changed.
-- **Undo** puts the last conversion back, then the one before it. Notes edited since are left alone. The undo data is kept in the plugin's folder, so removing the plugin deletes it.
+1. **Fix broken properties** finds notes whose properties Obsidian can't read, and fixes common slips: an apostrophe inside single quotes, no space after a colon, or a value on the line below its name.
+2. **Add missing campaign tags** finds notes that can show an age but have none of the tags in the **Campaign tags** setting, and adds the one you choose. Templates are listed, but not changed.
+3. **Convert old infoboxes** swaps the old callouts for the new block, one type of note at a time. It also removes the hidden blocks and `*_display` properties the old box needed.
+
+For all three:
+
+- You see every note first. Select a note's name to see its changes, and untick any to leave out.
+- Nothing else in the note changes. Notes it isn't sure about are listed with the reason, and never changed.
+- **Undo** puts the last change back, whichever job made it, then the one before it. Notes edited since are left alone. The undo data is kept in the plugin's folder, so removing the plugin deletes it.
 
 Back up your vault first.
 

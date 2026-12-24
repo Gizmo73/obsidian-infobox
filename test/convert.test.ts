@@ -83,6 +83,13 @@ test("leaves unusual notes alone", () => {
 	assert.match(convert("Nothing\n"), /no old box/);
 });
 
+test("marriages from Lineage", () => {
+	const text = box("> | **Married** | `lineage-married` |\n");
+	assert.match(convert(text), /shows marriages/);
+	const married = { ...design, sections: [{ title: "Family", closed: true, rows: [row("Married", { lineage: "marriages" })] }] };
+	assert.ok("edits" in convertNote(text, {}, married));
+});
+
 test("fingerprints", () => {
 	assert.equal(fingerprint("abc"), fingerprint("abc"));
 	assert.notEqual(fingerprint("abc"), fingerprint("abd"));

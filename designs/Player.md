@@ -12,6 +12,8 @@ sections:
       - Pronouns: pronouns
       - Sexuality: sexuality
       - Age: { formula: "(died or year) - born" }
+  - Family-:
+      - Married: { lineage: marriages }
   - Info:
       - Languages: languages
       - Occupations: occupation

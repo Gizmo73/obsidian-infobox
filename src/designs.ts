@@ -9,6 +9,8 @@ export interface Source {
 	formula?: string;
 	statblock?: string | string[];
 	or?: string | string[];
+	/** `marriages`, from the Lineage Family Tree plugin. */
+	lineage?: string;
 }
 
 export interface Row {

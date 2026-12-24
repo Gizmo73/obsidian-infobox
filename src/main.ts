@@ -1,12 +1,13 @@
 import { AbstractInputSuggest, debounce, normalizePath, Plugin, PluginSettingTab, Setting } from "obsidian";
 import type { App, TFolder } from "obsidian";
 import { Infobox } from "./box";
-import { ConvertModal } from "./convert-modal";
 import { Converter } from "./converter";
 import { loadDesigns, type Design } from "./designs";
 import { importDesigns } from "./import";
+import { convertJob, repairJob, tagJob, type Job } from "./jobs";
+import { JobModal } from "./job-modal";
 
-const DEFAULTS = { designFolder: "Infobox designs", yearNote: "Vault Hub" };
+const DEFAULTS = { designFolder: "Infobox designs", yearNote: "Vault Hub", campaignTags: "LiS, CoS, FH, OS" };
 
 export default class InfoboxPlugin extends Plugin {
 	settings = { ...DEFAULTS };
@@ -24,6 +25,16 @@ export default class InfoboxPlugin extends Plugin {
 			ctx.addChild(new Infobox(el, this, ctx.sourcePath, code));
 		});
 
+		this.addCommand({
+			id: "fix-broken-properties",
+			name: "Fix broken properties",
+			callback: () => this.openRepair(),
+		});
+		this.addCommand({
+			id: "add-campaign-tags",
+			name: "Add missing campaign tags",
+			callback: () => this.openTagger(),
+		});
 		this.addCommand({
 			id: "convert-old-infoboxes",
 			name: "Convert old infoboxes",
@@ -49,9 +60,22 @@ export default class InfoboxPlugin extends Plugin {
 		});
 	}
 
+	openRepair() {
+		this.openJob(repairJob(this.app, this.settings.designFolder));
+	}
+
+	openTagger() {
+		const tags = this.settings.campaignTags.split(/[\s,]+/).map((tag) => tag.replace(/^#/, "")).filter(Boolean);
+		this.openJob(tagJob(this.app, this.designs, this.settings.designFolder, tags));
+	}
+
 	openConverter() {
+		this.openJob(convertJob(this.app, this.designs, this.settings.designFolder));
+	}
+
+	private openJob(job: Job) {
 		const folder = `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/conversions`;
-		new ConvertModal(this.app, new Converter(this.app, folder), this.designs, this.settings.designFolder).open();
+		new JobModal(this.app, new Converter(this.app, folder), job, this.designs.length > 0).open();
 	}
 
 	async reloadDesigns() {
@@ -67,6 +91,11 @@ export default class InfoboxPlugin extends Plugin {
 		this.settings.designFolder = path && path !== "/" ? path : DEFAULTS.designFolder;
 		await this.saveData(this.settings);
 		await this.reloadDesigns();
+	}
+
+	async setCampaignTags(value: string) {
+		this.settings.campaignTags = value.trim() || DEFAULTS.campaignTags;
+		await this.saveData(this.settings);
 	}
 
 	async setYearNote(value: string) {
@@ -121,6 +150,26 @@ class InfoboxSettings extends PluginSettingTab {
 					.setValue(plugin.settings.yearNote)
 					.onChange((value) => void plugin.setYearNote(value)),
 			);
+
+		new Setting(containerEl)
+			.setName("Campaign tags")
+			.setDesc("The tags that say which campaign a note belongs to, separated by commas.")
+			.addText((text) =>
+				text
+					.setPlaceholder(DEFAULTS.campaignTags)
+					.setValue(plugin.settings.campaignTags)
+					.onChange((value) => void plugin.setCampaignTags(value)),
+			);
+
+		new Setting(containerEl)
+			.setName("Fix broken properties")
+			.setDesc("Fix common slips in notes whose properties Obsidian can't read. You see the changes first, and can undo them.")
+			.addButton((button) => button.setButtonText("Open").onClick(() => plugin.openRepair()));
+
+		new Setting(containerEl)
+			.setName("Add missing campaign tags")
+			.setDesc("Tag the notes that need a campaign to work out an age. You see the changes first, and can undo them.")
+			.addButton((button) => button.setButtonText("Open").onClick(() => plugin.openTagger()));
 
 		new Setting(containerEl)
 			.setName("Convert old infoboxes")

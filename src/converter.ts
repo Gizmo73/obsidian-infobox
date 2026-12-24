@@ -1,6 +1,5 @@
-import { normalizePath, TFile, type App } from "obsidian";
-import { applyEdits, convertNote, fingerprint, invertEdits, type Edit } from "./convert";
-import { matchDesign, type Design } from "./designs";
+import { normalizePath, TFile, type App, type CachedMetadata } from "obsidian";
+import { applyEdits, fingerprint, invertEdits, type Edit } from "./convert";
 
 export interface Ready {
 	file: TFile;
@@ -14,7 +13,7 @@ export interface Group {
 	unsure: { file: TFile; reason: string }[];
 }
 
-/** A saved conversion. `before` and `after` are fingerprints, and `edits` turn the converted text back. */
+/** A saved run. `before` and `after` are fingerprints, and `edits` turn the changed text back. */
 interface Saved {
 	type: string;
 	undone?: boolean;
@@ -28,57 +27,37 @@ export interface Result {
 
 export type Progress = (done: number, total: number) => void;
 
-export const NO_DESIGN = "No matching design";
-
 /** Lets the window redraw, so a long job doesn't look frozen. */
 const pause = () => new Promise((resolve) => window.setTimeout(resolve, 0));
 
-/** Finds every note with an old infobox callout, grouped by design. Changes nothing. */
-export async function findOldBoxes(
+/** Goes through the vault's notes, reading only those that `wanted` lets through. */
+export async function eachNote(
 	app: App,
-	designs: Design[],
 	designFolder: string,
+	wanted: (cache: CachedMetadata | null) => boolean,
 	progress: Progress,
-): Promise<Map<string, Group>> {
-	const groups = new Map<string, Group>();
-	const files = app.vault.getMarkdownFiles().filter((file) => {
-		if (file.path.startsWith(`${designFolder}/`)) return false;
-		const cache = app.metadataCache.getFileCache(file);
-		return !cache || cache.sections?.some((section) => section.type === "callout");
-	});
+	visit: (file: TFile, text: string, cache: CachedMetadata | null) => void,
+): Promise<void> {
+	const files = app.vault
+		.getMarkdownFiles()
+		.filter((file) => !file.path.startsWith(`${designFolder}/`) && wanted(app.metadataCache.getFileCache(file)));
 	for (const [i, file] of files.entries()) {
 		if (i % 100 === 0) {
 			progress(i, files.length);
 			await pause();
 		}
-		const text = await app.vault.cachedRead(file);
-		if (!/^>[ \t]*\[!infobox/m.test(text)) continue;
-
-		const properties = app.metadataCache.getFileCache(file)?.frontmatter;
-		const design = properties && matchDesign(designs, properties);
-		const name = design?.name ?? NO_DESIGN;
-		const group = groups.get(name) ?? { ready: [], unsure: [] };
-		groups.set(name, group);
-		if (!design) {
-			const broken = !properties && /^---\r?\n(?!---)/.test(text);
-			group.unsure.push({ file, reason: broken ? "Obsidian can't read its properties" : "No design matches its tags" });
-			continue;
-		}
-		const result = convertNote(text, properties, design);
-		if ("problem" in result) group.unsure.push({ file, reason: result.problem });
-		else group.ready.push({ file, text, edits: result.edits });
+		visit(file, await app.vault.cachedRead(file), app.metadataCache.getFileCache(file));
 	}
-	return groups;
 }
 
-/** Converts notes and undoes conversions. What's needed to undo one is saved before any note changes. */
+/** Changes many notes, and undoes it. What's needed to undo one is saved before any note changes. */
 export class Converter {
 	constructor(
 		private app: App,
 		private folder: string,
 	) {}
 
-	async convert(type: string, notes: Ready[], progress: Progress): Promise<Result> {
+	async run(type: string, notes: Ready[], progress: Progress): Promise<Result> {
 		const saved: Saved = {
 			type,
 			notes: notes.map(({ file, text, edits }) => ({
@@ -102,7 +81,7 @@ export class Converter {
 		);
 	}
 
-	/** The latest conversion that hasn't been undone. */
+	/** The latest run that hasn't been undone. */
 	async last(): Promise<{ path: string; saved: Saved } | null> {
 		const { adapter } = this.app.vault;
 		if (!(await adapter.exists(this.folder))) return null;
@@ -130,7 +109,7 @@ export class Converter {
 			})),
 			progress,
 		);
-		// The file is kept, as notes edited since the conversion still need it if they're ever put back by hand.
+		// The file is kept, as notes edited since still need it if they're ever put back by hand.
 		await this.app.vault.adapter.write(path, JSON.stringify({ ...saved, undone: true }));
 		return result;
 	}

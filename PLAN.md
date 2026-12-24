@@ -41,8 +41,7 @@ sections:
   - Family-:           # starts closed ?
       - Mother: mother
       - Father: father
-      - Spouse: spouse
-      - Married: married
+      - Married: { lineage: marriages }
       - Raised by: raised by
   - Info:
       - Languages: languages
@@ -73,6 +72,7 @@ sections:
 - Lists go on separate lines, links work, and empty rows and sections are hidden.
 - Click a section heading to close or open it. As with callouts, a `-` after the name in the design means it starts closed. Opening one isn't saved to the note.
 - A row can read another note: `Arrival Time: { note: Travel Calculator, field: arrivalTime }`.
+- Marriages come from the Lineage Family Tree plugin, or the note's own `spouse` and `married` without it.
 - Creature values come from the `statblock` block in the same note, or else its properties. If the block can't be read, the row says so. The bridge plugin isn't needed. Environment stays a property, because almost no statblocks have it.
 
 ## Images and tabs
@@ -118,7 +118,7 @@ The current box, using the plugin's own class names. It follows `--campaign-colo
 
 ## Moving over 1,817 notes
 
-A command, with a button for it in the plugin's settings. It works on one type at a time, shows its changes first, and can undo them. It does steps 3 to 5. A dry run on copies of all 1,836 notes with an old box, templates included, converts 1,811 and lists 25 to do by hand.
+Three commands, each with a button in the plugin's settings. They show their changes first, and can undo them. **Fix broken properties** and **Add missing campaign tags** do steps 1 and 2, apart from the field names in the templates. **Convert old infoboxes** does steps 3 to 5. Of the 1,836 notes with an old box, templates included, 5 are left to do by hand.
 
 1. Fix the 19 notes with broken properties, and the wrong field names in the Deity, Vehicle, Point of Interest, Geography and Landmass templates.
 2. Add `LiS` to the 88 untagged NPCs, as a previewed step.

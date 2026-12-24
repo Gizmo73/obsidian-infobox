@@ -26,6 +26,12 @@ const COPY_BLOCK = /^```meta-bind-js-view[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm;
 const COPY_CODE =
 	/^\{(\w+)\} as (\w+) save to \{(\w+)\} hidden --- const (\w+) = context\.bound\.\2; if \(!Array\.isArray\(\4\) \|\| \4\.length === 0\) return ""; return \4\.join\("<br>"\);$/;
 
+/** Where a note's properties start and end, not counting the `---` lines. */
+export function findFrontmatter(text: string): { start: number; end: number } | null {
+	const match = text.match(/^(---[ \t]*\r?\n)([\s\S]*?)^---[ \t]*\r?$/m);
+	return match?.index === 0 ? { start: match[1].length, end: match[1].length + match[2].length } : null;
+}
+
 export function applyEdits(text: string, edits: Edit[]): string {
 	let result = "";
 	let at = 0;
@@ -47,7 +53,9 @@ export function invertEdits(text: string, edits: Edit[]): Edit[] {
 }
 
 /** Everything the old box refers to, or the first line that isn't part of a normal box. */
-function readBox(box: string): { fields: string[]; images: string[]; tabs: string[] } | { problem: string } {
+function readBox(
+	box: string,
+): { fields: string[]; images: string[]; tabs: string[]; marriages: boolean } | { problem: string } {
 	const [title, ...lines] = box.split("\n").map((line) => line.trim());
 	const layout = title.match(TITLE);
 	if (!layout) return { problem: `The box's first line is unusual: ${title}` };
@@ -57,12 +65,15 @@ function readBox(box: string): { fields: string[]; images: string[]; tabs: strin
 	const fields: string[] = [];
 	const images: string[] = [];
 	const tabs: string[] = [];
+	let marriages = false;
 	for (const line of lines) {
 		const text = line.replace(/^(?:>\s*)+/, "");
 		const image = text.match(/^`VIEW\[!\{([^{}]+)\}\]\[text\(renderMarkdown\)\]`$/);
 		const option = text.match(/^option\(\d+,\s*([^)]*)\),?$/);
 		const row = text.match(/^\|\s*\*\*[^*|]+\*\*\s*\|\s*`VIEW\[([^`]*)\]`\s*\|{1,2}$/);
-		if (image) images.push(image[1]);
+		// The Lineage plugin's list of marriages.
+		if (/^\|\s*\*\*[^*|]+\*\*\s*\|\s*`lineage-married`\s*\|{1,2}$/.test(text)) marriages = true;
+		else if (image) images.push(image[1]);
 		else if (option) tabs.push(option[1].trim());
 		else if (row) {
 			for (const [, name] of row[1].matchAll(/\{([^{}]+)\}/g)) fields.push(name.replace(/^\["(.*)"\]$/, "$1"));
@@ -70,7 +81,7 @@ function readBox(box: string): { fields: string[]; images: string[]; tabs: strin
 			return { problem: `The box has a line of its own: ${text}` };
 		}
 	}
-	return { fields, images, tabs };
+	return { fields, images, tabs, marriages };
 }
 
 /** Why the new box would lose something the old one shows, if it would. */
@@ -133,6 +144,9 @@ export function convertNote(text: string, properties: Record<string, unknown>, d
 	const box = boxes[0];
 	const old = readBox(box[0]);
 	if ("problem" in old) return old;
+	if (old.marriages && !design.sections.some(({ rows }) => rows.some(({ source }) => source.lineage))) {
+		return { problem: `The old box shows marriages, but the ${design.name} design doesn't` };
+	}
 	const loss = findLoss(old.fields, design, properties);
 	if (loss) return { problem: loss };
 	const tabs = convertTabs(old.images, old.tabs, design, properties);
@@ -150,8 +164,7 @@ export function convertNote(text: string, properties: Record<string, unknown>, d
 		}
 	}
 
-	const frontmatter = text.match(/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m);
-	const frontEnd = frontmatter?.index === 0 ? frontmatter[0].length : 0;
+	const frontEnd = findFrontmatter(text)?.end ?? 0;
 	for (const copy of Object.keys(COPIES)) {
 		// The property's own line, and any indented or list lines that belong to it.
 		const line = new RegExp(`^${copy}:[^\\n]*\\n(?:(?:[ \\t]+[^\\n]*|- [^\\n]*)\\n)*`, "m").exec(text.slice(0, frontEnd));

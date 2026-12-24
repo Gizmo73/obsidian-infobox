@@ -1,7 +1,7 @@
 {
 	"id": "campaign-infobox",
 	"name": "Campaign Infobox",
-	"version": "0.5.0",
+	"version": "0.6.0",
 	"minAppVersion": "1.5.0",
 	"description": "Draws an infobox beside a note from its properties, using designs kept in the vault.",
 	"author": "Gizmo73",

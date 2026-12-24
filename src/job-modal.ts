@@ -1,25 +1,25 @@
 import { Modal, Notice, Setting, type App, type TFile } from "obsidian";
-import { findOldBoxes, NO_DESIGN, type Converter, type Group, type Progress, type Ready, type Result } from "./converter";
-import type { Design } from "./designs";
+import type { Converter, Group, Progress, Ready, Result } from "./converter";
+import type { Job } from "./jobs";
 
 const count = (number: number) => `${number} note${number === 1 ? "" : "s"}`;
 
-/** Shows what converting would change, one type of note at a time, and does it when asked. */
-export class ConvertModal extends Modal {
+/** Shows what a job would change, one type of note at a time, and does it when asked. */
+export class JobModal extends Modal {
 	private groups = new Map<string, Group>();
 	private type = "";
 
 	constructor(
 		app: App,
 		private converter: Converter,
-		private designs: Design[],
-		private designFolder: string,
+		private job: Job,
+		private hasDesigns: boolean,
 	) {
 		super(app);
 	}
 
 	onOpen() {
-		this.setTitle("Convert old infoboxes");
+		this.setTitle(this.job.title);
 		this.modalEl.addClass("cinfobox-convert");
 		void this.refresh();
 	}
@@ -36,24 +36,23 @@ export class ConvertModal extends Modal {
 	}
 
 	private async refresh() {
-		if (!this.designs.length) {
-			this.contentEl.setText("There are no infobox designs to convert to. Import them in the settings first.");
+		const { job } = this;
+		if (job.needsDesigns && !this.hasDesigns) {
+			this.contentEl.setText("There are no infobox designs yet. Import them in the settings first.");
 			return;
 		}
-		this.groups = await findOldBoxes(this.app, this.designs, this.designFolder, this.busy("Looking for old infoboxes…"));
+		this.groups = await job.find(this.busy("Looking through your notes…"));
 		const last = await this.converter.last();
-		if (!this.groups.has(this.type)) this.type = "";
+		if (!this.groups.has(this.type)) this.type = this.groups.size === 1 ? [...this.groups.keys()][0] : "";
 
 		const { contentEl } = this;
 		contentEl.empty();
-		contentEl.createEl("p", {
-			text: "Swaps the old callout for the new infobox block, and removes the hidden blocks and copied properties it needed. Back up your vault first.",
-		});
+		contentEl.createEl("p", { text: `${job.intro} Back up your vault first.` });
 
 		if (last) {
 			const { path, saved } = last;
 			new Setting(contentEl)
-				.setName("Undo the last conversion")
+				.setName("Undo the last change")
 				.setDesc(`${saved.type}, ${count(saved.notes.length)}. Notes you've edited since are left alone.`)
 				.addButton((button) =>
 					button.setButtonText("Undo").onClick(() =>
@@ -62,16 +61,24 @@ export class ConvertModal extends Modal {
 				);
 		}
 		if (!this.groups.size) {
-			contentEl.createEl("p", { text: "There are no old infoboxes left." });
+			contentEl.createEl("p", { text: job.nothing });
 			return;
 		}
 
-		const names = [...this.designs.map((design) => design.name), NO_DESIGN].filter((name) => this.groups.has(name));
+		const { choice } = job;
+		if (choice) {
+			new Setting(contentEl).setName(choice.name).addDropdown((dropdown) => {
+				for (const option of choice.options) dropdown.addOption(option, option);
+				dropdown.setValue(choice.value).onChange((value) => {
+					choice.value = value;
+					void this.refresh();
+				});
+			});
+		}
 		const body = createDiv();
 		new Setting(contentEl).setName("Type of note").addDropdown((dropdown) => {
 			dropdown.addOption("", "Choose a type");
-			for (const name of names) {
-				const { ready, unsure } = this.groups.get(name) as Group;
+			for (const [name, { ready, unsure }] of this.groups) {
 				dropdown.addOption(name, `${name} (${ready.length + unsure.length})`);
 			}
 			dropdown.setValue(this.type).onChange((name) => {
@@ -101,11 +108,11 @@ export class ConvertModal extends Modal {
 		if (!group.ready.length) return;
 
 		const chosen = new Set(group.ready);
-		body.createEl("h4", { text: `${count(group.ready.length)} ready to convert` });
+		body.createEl("h4", { text: `${count(group.ready.length)} ready` });
 		body.createEl("p", { cls: "setting-item-description", text: "Select a note's name to see its changes." });
 		const boxes: HTMLInputElement[] = [];
 		const update = () => {
-			convert.setText(`Convert ${count(chosen.size)}`);
+			convert.setText(`${this.job.verb[0]} ${count(chosen.size)}`);
 			convert.disabled = !chosen.size;
 			all.checked = chosen.size === group.ready.length;
 			all.indeterminate = chosen.size > 0 && !all.checked;
@@ -143,8 +150,9 @@ export class ConvertModal extends Modal {
 		const convert = buttons.createEl("button", { cls: "mod-cta" });
 		convert.addEventListener("click", () => {
 			const notes = group.ready.filter((note) => chosen.has(note));
-			const type = this.type;
-			void this.work("Converting…", "Converted", (progress) => this.converter.convert(type, notes, progress));
+			const { job } = this;
+			const type = job.describe(this.type);
+			void this.work("Changing notes…", job.verb[1], (progress) => this.converter.run(type, notes, progress));
 		});
 		update();
 	}
@@ -152,9 +160,9 @@ export class ConvertModal extends Modal {
 	private showChanges(details: HTMLElement, { text, edits }: Ready) {
 		const changes = details.createEl("pre");
 		for (const { start, end, insert } of edits) {
-			const removed = text.slice(start, end).replace(/\r/g, "").replace(/\n$/, "");
-			for (const line of removed.split("\n")) changes.createDiv({ cls: "cinfobox-removed", text: `- ${line}` });
-			if (insert) for (const line of insert.split(/\r?\n/)) changes.createDiv({ cls: "cinfobox-added", text: `+ ${line}` });
+			const removed = end > start && text.slice(start, end).replace(/\r/g, "").replace(/\n$/, "");
+			if (removed !== false) for (const line of removed.split("\n")) changes.createDiv({ cls: "cinfobox-removed", text: `- ${line}` });
+			if (insert) for (const line of insert.replace(/\r?\n$/, "").split(/\r?\n/)) changes.createDiv({ cls: "cinfobox-added", text: `+ ${line}` });
 		}
 	}
 
@@ -174,7 +182,7 @@ export class ConvertModal extends Modal {
 			if (skipped.length) console.warn("Campaign Infobox: notes left alone", skipped);
 			new Notice(`${finished} ${count(done)}.${left}`, skipped.length ? 0 : undefined);
 		} catch (error) {
-			console.error("Campaign Infobox: conversion failed", error);
+			console.error("Campaign Infobox: changing notes failed", error);
 			new Notice(`That didn't work: ${(error as Error).message}`, 0);
 		}
 		// Gives Obsidian a moment to read the changed notes.
