@@ -19,7 +19,7 @@
 }
 
 /* Live Preview puts the block in a box of its own. Making that inline lets the text wrap. */
-.markdown-source-view.mod-cm6 .cm-embed-block:has(> .block-language-infobox > .cinfobox) {
+body:not(.is-phone) .markdown-source-view.mod-cm6 .cm-embed-block:has(> .block-language-infobox > .cinfobox) {
 	display: inline;
 }
 

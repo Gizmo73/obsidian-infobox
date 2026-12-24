@@ -129,7 +129,7 @@ A command that works on one type at a time, shows its changes first, and can und
 
 ## Test before building the rest
 
-Checked in Obsidian 1.16.2 on Linux with the ITS theme, using a made-up note:
+Checked in Obsidian 1.16.2 on Linux with the Minimal and ITS themes, using made-up notes. The vault uses Minimal:
 
 - Text wraps beside the box in Live Preview and Reading view, and `[!blank|clear]` ends it.
 - Clicking and typing beside the box work. With the cursor in the block it shows as code, and the box comes back afterwards.
@@ -140,3 +140,5 @@ Checked in Obsidian 1.16.2 on Linux with the ITS theme, using a made-up note:
 Still to check: the real vault with its own snippets, and a real phone.
 
 Known problem: in Live Preview, scrolling down can make the box vanish just before its end leaves the screen, and the page jumps. Obsidian stops drawing the block once its line is far enough above the screen. The old callout does the same.
+
+On Minimal, the box sits at the edge of the pane in Live Preview, and at the edge of the text in Reading view. A copy of the old callout does the same in Live Preview. To decide: leave it, or line it up with the text in both. **?**
