@@ -84,7 +84,7 @@ sections:
 - Tabs have short names from the design (Standard, Alternative, Alternative 2; Symbol and Portrait for deities). A note can rename its own in the code block: `tabs: [Standard, Disguise]`. **?**
 - If the tabs are wider than the box, the row of tabs scrolls sideways.
 
-## Calculated rows **?**
+## Calculated rows
 
 A row can have a formula instead of a property. It's written once in the design, and worked out whenever the box is drawn.
 
@@ -103,7 +103,7 @@ A row can have a formula instead of a property. It's written once in the design,
 
 ### Age
 
-- `Vault Hub` gets `year-LiS`, `year-CoS`, `year-FH` and `year-OS`. `currentYear` stays until the old boxes are gone.
+- `Vault Hub` gets `year-LiS`. The other campaigns show no age until they get a year too (`year-CoS`, `year-FH`, `year-OS`). `currentYear` stays until the old boxes are gone.
 - No campaign tag, no year or no `born`: no age row.
 
 ## Look

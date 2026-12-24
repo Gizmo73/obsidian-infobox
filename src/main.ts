@@ -4,10 +4,10 @@ import { Infobox } from "./box";
 import { loadDesigns, type Design } from "./designs";
 import { importDesigns } from "./import";
 
-const DEFAULT_FOLDER = "Infobox designs";
+const DEFAULTS = { designFolder: "Infobox designs", yearNote: "Vault Hub" };
 
 export default class InfoboxPlugin extends Plugin {
-	designFolder = DEFAULT_FOLDER;
+	settings = { ...DEFAULTS };
 	designs: Design[] = [];
 	designErrors: string[] = [];
 	boxes = new Set<Infobox>();
@@ -15,8 +15,7 @@ export default class InfoboxPlugin extends Plugin {
 	openSections = new Map<string, boolean>();
 
 	async onload() {
-		const saved = (await this.loadData()) as { designFolder?: string } | null;
-		this.designFolder = saved?.designFolder || DEFAULT_FOLDER;
+		this.settings = { ...DEFAULTS, ...(await this.loadData()) };
 
 		this.addSettingTab(new InfoboxSettings(this.app, this));
 		this.registerMarkdownCodeBlockProcessor("infobox", (code, el, ctx) => {
@@ -27,7 +26,7 @@ export default class InfoboxPlugin extends Plugin {
 			void this.reloadDesigns();
 			const reload = debounce(() => void this.reloadDesigns(), 300, true);
 			const check = (path: string) => {
-				if (path.startsWith(`${this.designFolder}/`)) reload();
+				if (path.startsWith(`${this.settings.designFolder}/`)) reload();
 			};
 			const { vault } = this.app;
 			this.registerEvent(vault.on("create", (file) => check(file.path)));
@@ -43,7 +42,7 @@ export default class InfoboxPlugin extends Plugin {
 	}
 
 	async reloadDesigns() {
-		const { designs, errors } = await loadDesigns(this.app, this.designFolder);
+		const { designs, errors } = await loadDesigns(this.app, this.settings.designFolder);
 		this.designs = designs;
 		this.designErrors = errors;
 		for (const error of errors) console.warn(`Campaign Infobox: ${error}`);
@@ -52,9 +51,15 @@ export default class InfoboxPlugin extends Plugin {
 
 	async setDesignFolder(value: string) {
 		const path = value.trim() ? normalizePath(value.trim()) : "";
-		this.designFolder = path && path !== "/" ? path : DEFAULT_FOLDER;
-		await this.saveData({ designFolder: this.designFolder });
+		this.settings.designFolder = path && path !== "/" ? path : DEFAULTS.designFolder;
+		await this.saveData(this.settings);
 		await this.reloadDesigns();
+	}
+
+	async setYearNote(value: string) {
+		this.settings.yearNote = value.trim().replace(/\.md$/, "") || DEFAULTS.yearNote;
+		await this.saveData(this.settings);
+		for (const box of this.boxes) box.draw();
 	}
 }
 
@@ -74,7 +79,7 @@ class InfoboxSettings extends PluginSettingTab {
 			.setName("Design folder")
 			.setDesc("The folder in your vault that holds the infobox designs, one note each.")
 			.addText((text) => {
-				text.setPlaceholder(DEFAULT_FOLDER).setValue(plugin.designFolder);
+				text.setPlaceholder(DEFAULTS.designFolder).setValue(plugin.settings.designFolder);
 				text.onChange((value) => void plugin.setDesignFolder(value));
 				new FolderSuggest(this.app, text.inputEl, (path) => {
 					text.setValue(path);
@@ -88,10 +93,20 @@ class InfoboxSettings extends PluginSettingTab {
 			.addButton((button) =>
 				button.setButtonText("Import").onClick(async () => {
 					button.setDisabled(true);
-					await importDesigns(this.app, plugin.designFolder);
+					await importDesigns(this.app, plugin.settings.designFolder);
 					await plugin.reloadDesigns();
 					this.display();
 				}),
+			);
+
+		new Setting(containerEl)
+			.setName("Campaign years note")
+			.setDesc("The note with the current year of each campaign, in properties such as year-LiS. The ending matches the campaign's tag.")
+			.addText((text) =>
+				text
+					.setPlaceholder(DEFAULTS.yearNote)
+					.setValue(plugin.settings.yearNote)
+					.onChange((value) => void plugin.setYearNote(value)),
 			);
 
 		const status = containerEl.createDiv({ cls: "setting-item-description" });
@@ -101,7 +116,7 @@ class InfoboxSettings extends PluginSettingTab {
 				: "No designs in this folder yet.",
 		});
 		if (plugin.designErrors.length) {
-			status.createEl("p", { text: "These notes couldn't be read as designs:" });
+			status.createEl("p", { text: "Problems in your designs:" });
 			const list = status.createEl("ul");
 			for (const error of plugin.designErrors) list.createEl("li", { text: error });
 		}

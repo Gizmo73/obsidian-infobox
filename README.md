@@ -2,7 +2,7 @@
 
 An Obsidian plugin that draws an infobox beside a note from its properties. Made for my own vault. [PLAN.md](PLAN.md) has the full plan.
 
-**This is an early test build**, for checking that text wraps beside the box. It shows properties, links, images with captions and tabs, and sections that open and close. Calculated rows and reading statblocks aren't built yet.
+**This is an early test build**, for checking that text wraps beside the box. It shows properties, links, images with captions and tabs, sections that open and close, and calculated rows. Reading statblocks isn't built yet, so creature rows use the note's properties.
 
 ## Install
 
@@ -38,12 +38,27 @@ Each note in the design folder is one design, and its `yaml` block says what the
 - `order`: if a note's tags match two designs, the lower number wins.
 - A `-` after a section's name makes it start closed.
 
+### Calculated rows
+
+```yaml
+- Age: { formula: "(died or year) - born" }
+- Status: { formula: 'if(died, "Dead", "Alive")' }
+- Due: { formula: "[fc-date.day] + ' ' + [fc-date.month]" }
+```
+
+- A name is a property of the note. Use square brackets if it has a space, a hyphen or a dot: `[raised by]`.
+- `year` is the current year of the note's own campaign. For a note tagged `LiS`, it's the `year-LiS` property of the note chosen in **Campaign years note**. It's empty if the campaign has no year.
+- `a or b` uses the first one that's filled in and isn't false.
+- You can use `+ - * /`, `= != < <= > >=`, `if(test, yes, no)` and `round(number, places)`. `+` also joins text.
+- If a sum needs something that's empty, the row is hidden. A mistake shows an error in the row, and mistakes in how a formula is written are also listed in the settings.
+
 **Import** adds any designs you don't have. If yours differ from the repo's, it asks before replacing them.
 
 ## Build
 
 ```
 npm install
+npm test
 npm run build
 ```
 

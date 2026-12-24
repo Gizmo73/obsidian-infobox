@@ -1,5 +1,6 @@
 import { parseYaml, TFile, TFolder, normalizePath } from "obsidian";
 import type { App } from "obsidian";
+import { parseFormula, type Formula } from "./formula";
 
 /** What a row shows. A plain property name in a design becomes `{ field }`. */
 export interface Source {
@@ -13,6 +14,8 @@ export interface Source {
 export interface Row {
 	label: string;
 	source: Source;
+	/** The formula ready to run, or what's wrong with how it's written. */
+	formula?: Formula | Error;
 }
 
 export interface Section {
@@ -27,6 +30,14 @@ export interface Design {
 	tag: string;
 	images: { field: string; tab: string }[];
 	sections: Section[];
+}
+
+function prepareFormula(source: unknown): Formula | Error {
+	try {
+		return parseFormula(String(source));
+	} catch (error) {
+		return error as Error;
+	}
 }
 
 /** Every entry in a design list is a single `name: value` pair, or just a name. */
@@ -67,7 +78,12 @@ export function parseDesign(name: string, text: string): Design {
 				rows: list(rows, heading).map((row) => {
 					const [label, source] = pair(row, heading);
 					if (source && typeof source === "object") {
-						return { label, source: source as Source };
+						const { formula } = source as Source;
+						return {
+							label,
+							source: source as Source,
+							formula: formula == null ? undefined : prepareFormula(formula),
+						};
 					}
 					return { label, source: { field: source == null ? label : String(source) } };
 				}),
@@ -84,7 +100,11 @@ export async function loadDesigns(app: App, folderPath: string) {
 		for (const file of folder.children) {
 			if (!(file instanceof TFile) || file.extension !== "md") continue;
 			try {
-				designs.push(parseDesign(file.basename, await app.vault.cachedRead(file)));
+				const design = parseDesign(file.basename, await app.vault.cachedRead(file));
+				designs.push(design);
+				for (const { label, formula } of design.sections.flatMap((section) => section.rows)) {
+					if (formula instanceof Error) errors.push(`${file.basename}, ${label}: ${formula.message}`);
+				}
 			} catch (error) {
 				errors.push(`${file.basename}: ${(error as Error).message}`);
 			}

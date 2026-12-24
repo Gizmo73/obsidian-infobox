@@ -1,6 +1,7 @@
 import { Keymap, MarkdownRenderChild, parseFrontMatterTags, parseYaml, TFile } from "obsidian";
 import type InfoboxPlugin from "./main";
-import type { Design, Section, Source } from "./designs";
+import type { Design, Row, Section, Source } from "./designs";
+import { campaignYear, findProperty } from "./formula";
 
 const isEmpty = (value: unknown): boolean =>
 	value == null || value === "" || (Array.isArray(value) && value.every(isEmpty));
@@ -80,6 +81,28 @@ export class Infobox extends MarkdownRenderChild {
 		return null;
 	}
 
+	private calculate(row: Row, own: Record<string, unknown>): { value?: unknown; error?: string } {
+		if (!row.formula) return { value: this.read(row.source, own) };
+		try {
+			if (row.formula instanceof Error) throw row.formula;
+			return {
+				value: row.formula((name, bracketed) =>
+					name.toLowerCase() === "year" && !bracketed ? this.year(own) : findProperty(own, name),
+				),
+			};
+		} catch (error) {
+			return { error: (error as Error).message };
+		}
+	}
+
+	private year(own: Record<string, unknown>): unknown {
+		const hub = this.plugin.app.metadataCache.getFirstLinkpathDest(this.plugin.settings.yearNote, "");
+		if (!hub) return null;
+		this.readsFrom.add(hub.path);
+		const tags = (parseFrontMatterTags(own) ?? []).map((tag) => tag.slice(1));
+		return campaignYear(tags, this.properties(hub.path));
+	}
+
 	/** Skips the work when nothing the box shows has changed, unless `force` is set. */
 	draw(force = false) {
 		const own = this.properties(this.sourcePath);
@@ -105,12 +128,8 @@ export class Infobox extends MarkdownRenderChild {
 			.map((section) => ({
 				section,
 				rows: section.rows
-					.map((row) => ({
-						label: row.label,
-						later: !!row.source.formula,
-						value: this.read(row.source, own),
-					}))
-					.filter((row) => row.later || !isEmpty(row.value)),
+					.map((row) => ({ label: row.label, ...this.calculate(row, own) }))
+					.filter((row) => row.error || !isEmpty(row.value)),
 			}))
 			.filter(({ rows }) => rows.length > 0);
 
@@ -128,7 +147,7 @@ export class Infobox extends MarkdownRenderChild {
 				// Real bold text, so it takes the bold colour set by the theme or a snippet.
 				line.createEl("strong", { cls: "cinfobox-label", text: row.label });
 				const cell = line.createDiv({ cls: "cinfobox-value" });
-				if (row.later) cell.createSpan({ cls: "cinfobox-later", text: "Not built yet" });
+				if (row.error) cell.createSpan({ cls: "cinfobox-error", text: row.error });
 				else for (const value of [row.value].flat()) if (!isEmpty(value)) this.drawValue(cell.createDiv(), value);
 			}
 		}
@@ -201,7 +220,7 @@ export class Infobox extends MarkdownRenderChild {
 		const src = file instanceof TFile ? app.vault.getResourcePath(file) : /^https?:\/\//.test(path) ? path : null;
 		const figure = box.createEl("figure", { cls: "cinfobox-image" });
 		if (src) figure.createEl("img", { attr: { src, alt: link?.text ?? "" } });
-		else figure.createDiv({ cls: "cinfobox-later", text: `Image not found: ${path}` });
+		else figure.createDiv({ cls: "cinfobox-error", text: `Image not found: ${path}` });
 		if (link?.text) figure.createEl("figcaption", { text: link.text });
 		return figure;
 	}

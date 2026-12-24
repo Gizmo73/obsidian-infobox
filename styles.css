@@ -113,9 +113,13 @@ body:not(.is-phone) .markdown-source-view.mod-cm6 .cm-embed-block:has(> .block-l
 	background: var(--background-secondary);
 }
 
-.cinfobox-later,
 .cinfobox-message {
 	color: var(--text-faint);
+	font-style: italic;
+}
+
+.cinfobox-error {
+	color: var(--text-error);
 	font-style: italic;
 }
 

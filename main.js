@@ -27,6 +27,185 @@ var import_obsidian4 = require("obsidian");
 
 // src/box.ts
 var import_obsidian = require("obsidian");
+
+// src/formula.ts
+var TOKEN = /\s*(?:(\d+(?:\.\d+)?)|"([^"]*)"|'([^']*)'|\[([^\]]+)\]|([\p{L}_][\p{L}\p{N}_]*)|(<=|>=|!=|==|[-+*/()<>=,]))/uy;
+function tokenise(source) {
+  const tokens = [];
+  const text = source.trimEnd();
+  TOKEN.lastIndex = 0;
+  while (TOKEN.lastIndex < text.length) {
+    const start = TOKEN.lastIndex;
+    const match = TOKEN.exec(text);
+    if (!match) throw new Error(`Can't read "${text.slice(start).trim()}"`);
+    const [, number, double, single, property, name, symbol] = match;
+    if (number !== void 0) tokens.push({ kind: "number", text: number });
+    else if (double !== void 0 || single !== void 0) tokens.push({ kind: "text", text: double ?? single });
+    else if (property !== void 0) tokens.push({ kind: "property", text: property.trim() });
+    else if (name !== void 0) tokens.push({ kind: "name", text: name });
+    else tokens.push({ kind: "symbol", text: symbol });
+  }
+  tokens.push({ kind: "end", text: "the end" });
+  return tokens;
+}
+function clean(value) {
+  if (value == null || value === "") return null;
+  if (Array.isArray(value)) {
+    const filled = value.filter((item) => item != null && item !== "");
+    return filled.length ? filled : null;
+  }
+  if (typeof value === "number" || typeof value === "string" || typeof value === "boolean") return value;
+  throw new Error("That property holds a group of values");
+}
+var holds = (value) => value !== null && value !== false && value !== "";
+var asText = (value) => Array.isArray(value) ? value.join(", ") : String(value);
+function asNumber(value) {
+  if (typeof value === "number") return value;
+  return typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
+}
+function needNumber(value) {
+  const number = asNumber(value);
+  if (number === null) throw new Error(`"${asText(value)}" isn't a number`);
+  return number;
+}
+var tidy = (number) => Number(number.toFixed(10));
+function calculate(symbol, a, b) {
+  if (a === null || b === null) return null;
+  if (symbol === "+") {
+    const [x2, y2] = [asNumber(a), asNumber(b)];
+    return x2 !== null && y2 !== null ? tidy(x2 + y2) : asText(a) + asText(b);
+  }
+  const [x, y] = [needNumber(a), needNumber(b)];
+  if (symbol === "-") return tidy(x - y);
+  if (symbol === "*") return tidy(x * y);
+  if (y === 0) throw new Error("Can't divide by 0");
+  return tidy(x / y);
+}
+function compare(symbol, a, b) {
+  const numbers = a !== null && b !== null && asNumber(a) !== null && asNumber(b) !== null;
+  const x = numbers ? needNumber(a) : a === null ? null : asText(a);
+  const y = numbers ? needNumber(b) : b === null ? null : asText(b);
+  if (symbol === "=" || symbol === "==") return x === y;
+  if (symbol === "!=") return x !== y;
+  if (x === null || y === null) return null;
+  if (symbol === "<") return x < y;
+  if (symbol === "<=") return x <= y;
+  if (symbol === ">") return x > y;
+  return x >= y;
+}
+var FUNCTIONS = {
+  if: {
+    min: 2,
+    max: 3,
+    build: ([test, yes, no]) => (lookup) => holds(test(lookup)) ? yes(lookup) : no ? no(lookup) : null
+  },
+  round: {
+    min: 1,
+    max: 2,
+    build: ([value, places]) => (lookup) => {
+      const number = value(lookup);
+      const digits = places ? places(lookup) : 0;
+      if (number === null || digits === null) return null;
+      const scale = 10 ** needNumber(digits);
+      return tidy(Math.round(tidy(needNumber(number) * scale)) / scale);
+    }
+  }
+};
+function parseFormula(source) {
+  const tokens = tokenise(source);
+  let at = 0;
+  const takeSymbol = (...symbols) => {
+    const token = tokens[at];
+    if (token.kind !== "symbol" || !symbols.includes(token.text)) return null;
+    at++;
+    return token.text;
+  };
+  const needSymbol = (symbol) => {
+    if (!takeSymbol(symbol)) throw new Error(`Expected "${symbol}" but found ${describe(tokens[at])}`);
+  };
+  const describe = (token) => token.kind === "end" ? "the end" : `"${token.text}"`;
+  const chain = (next, symbols, apply) => () => {
+    let left = next();
+    for (let symbol = takeSymbol(...symbols); symbol; symbol = takeSymbol(...symbols)) {
+      const [a, b, op] = [left, next(), symbol];
+      left = (lookup) => apply(op, a(lookup), b(lookup));
+    }
+    return left;
+  };
+  const single = () => {
+    if (takeSymbol("-")) {
+      const value = single();
+      return (lookup) => calculate("-", 0, value(lookup));
+    }
+    if (takeSymbol("(")) {
+      const inside = either();
+      needSymbol(")");
+      return inside;
+    }
+    const token = tokens[at++];
+    if (token.kind === "number") return () => Number(token.text);
+    if (token.kind === "text") return () => token.text;
+    if (token.kind === "property") return (lookup) => clean(lookup(token.text, true));
+    if (token.kind === "name" && token.text.toLowerCase() !== "or") {
+      const name = token.text;
+      if (takeSymbol("(")) return call(name);
+      if (name === "true" || name === "false") return () => name === "true";
+      return (lookup) => clean(lookup(name, false));
+    }
+    throw new Error(`Didn't expect ${describe(token)}`);
+  };
+  const call = (name) => {
+    const known = Object.prototype.hasOwnProperty.call(FUNCTIONS, name.toLowerCase());
+    if (!known) throw new Error(`There's no function called "${name}"`);
+    const { min, max, build } = FUNCTIONS[name.toLowerCase()];
+    const args = [either()];
+    while (takeSymbol(",")) args.push(either());
+    needSymbol(")");
+    if (args.length < min || args.length > max) throw new Error(`${name}() needs ${min} or ${max} values`);
+    return build(args);
+  };
+  const times = chain(single, ["*", "/"], calculate);
+  const plus = chain(times, ["+", "-"], calculate);
+  const comparison = chain(plus, ["=", "==", "!=", "<", "<=", ">", ">="], compare);
+  const either = () => {
+    const options = [comparison()];
+    while (tokens[at].kind === "name" && tokens[at].text.toLowerCase() === "or") {
+      at++;
+      options.push(comparison());
+    }
+    if (options.length === 1) return options[0];
+    return (lookup) => {
+      let value = null;
+      for (const option of options) {
+        value = option(lookup);
+        if (holds(value)) break;
+      }
+      return value;
+    };
+  };
+  const formula = either();
+  if (tokens[at].kind !== "end") throw new Error(`Didn't expect ${describe(tokens[at])}`);
+  return formula;
+}
+function findProperty(properties, name) {
+  const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key) ? key : Object.keys(object).find((other) => other.toLowerCase() === key.toLowerCase());
+  const whole = own(properties, name);
+  if (whole !== void 0) return properties[whole];
+  let value = properties;
+  for (const part of name.split(".")) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const key = own(value, part);
+    if (key === void 0) return null;
+    value = value[key];
+  }
+  return value;
+}
+function campaignYear(tags, hub) {
+  const years = tags.map((tag) => findProperty(hub, `year-${tag}`)).filter((year) => year != null && year !== "");
+  return new Set(years.map(String)).size === 1 ? years[0] : null;
+}
+
+// src/box.ts
 var isEmpty = (value) => value == null || value === "" || Array.isArray(value) && value.every(isEmpty);
 function parseLink(value) {
   const match = typeof value === "string" && value.trim().match(/^!?\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/);
@@ -83,6 +262,26 @@ var Infobox = class extends import_obsidian.MarkdownRenderChild {
     }
     return null;
   }
+  calculate(row, own) {
+    if (!row.formula) return { value: this.read(row.source, own) };
+    try {
+      if (row.formula instanceof Error) throw row.formula;
+      return {
+        value: row.formula(
+          (name, bracketed) => name.toLowerCase() === "year" && !bracketed ? this.year(own) : findProperty(own, name)
+        )
+      };
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+  year(own) {
+    const hub = this.plugin.app.metadataCache.getFirstLinkpathDest(this.plugin.settings.yearNote, "");
+    if (!hub) return null;
+    this.readsFrom.add(hub.path);
+    const tags = ((0, import_obsidian.parseFrontMatterTags)(own) ?? []).map((tag) => tag.slice(1));
+    return campaignYear(tags, this.properties(hub.path));
+  }
   /** Skips the work when nothing the box shows has changed, unless `force` is set. */
   draw(force = false) {
     const own = this.properties(this.sourcePath);
@@ -104,11 +303,7 @@ var Infobox = class extends import_obsidian.MarkdownRenderChild {
     const images = this.pickImages(design, own, options.tabs);
     const sections = design.sections.map((section) => ({
       section,
-      rows: section.rows.map((row) => ({
-        label: row.label,
-        later: !!row.source.formula,
-        value: this.read(row.source, own)
-      })).filter((row) => row.later || !isEmpty(row.value))
+      rows: section.rows.map((row) => ({ label: row.label, ...this.calculate(row, own) })).filter((row) => row.error || !isEmpty(row.value))
     })).filter(({ rows }) => rows.length > 0);
     const drawn = JSON.stringify([design.name, images, sections]);
     if (!force && drawn === this.drawn) return;
@@ -122,7 +317,7 @@ var Infobox = class extends import_obsidian.MarkdownRenderChild {
         const line = table.createDiv({ cls: "cinfobox-row" });
         line.createEl("strong", { cls: "cinfobox-label", text: row.label });
         const cell = line.createDiv({ cls: "cinfobox-value" });
-        if (row.later) cell.createSpan({ cls: "cinfobox-later", text: "Not built yet" });
+        if (row.error) cell.createSpan({ cls: "cinfobox-error", text: row.error });
         else for (const value of [row.value].flat()) if (!isEmpty(value)) this.drawValue(cell.createDiv(), value);
       }
     }
@@ -181,7 +376,7 @@ var Infobox = class extends import_obsidian.MarkdownRenderChild {
     const src = file instanceof import_obsidian.TFile ? app.vault.getResourcePath(file) : /^https?:\/\//.test(path) ? path : null;
     const figure = box.createEl("figure", { cls: "cinfobox-image" });
     if (src) figure.createEl("img", { attr: { src, alt: link?.text ?? "" } });
-    else figure.createDiv({ cls: "cinfobox-later", text: `Image not found: ${path}` });
+    else figure.createDiv({ cls: "cinfobox-error", text: `Image not found: ${path}` });
     if (link?.text) figure.createEl("figcaption", { text: link.text });
     return figure;
   }
@@ -237,6 +432,13 @@ ${section.title}`;
 
 // src/designs.ts
 var import_obsidian2 = require("obsidian");
+function prepareFormula(source) {
+  try {
+    return parseFormula(String(source));
+  } catch (error) {
+    return error;
+  }
+}
 function pair(entry, where) {
   if (typeof entry === "string") return [entry, null];
   if (entry && typeof entry === "object") {
@@ -271,7 +473,12 @@ function parseDesign(name, text) {
         rows: list(rows, heading).map((row) => {
           const [label, source] = pair(row, heading);
           if (source && typeof source === "object") {
-            return { label, source };
+            const { formula } = source;
+            return {
+              label,
+              source,
+              formula: formula == null ? void 0 : prepareFormula(formula)
+            };
           }
           return { label, source: { field: source == null ? label : String(source) } };
         })
@@ -287,7 +494,11 @@ async function loadDesigns(app, folderPath) {
     for (const file of folder.children) {
       if (!(file instanceof import_obsidian2.TFile) || file.extension !== "md") continue;
       try {
-        designs.push(parseDesign(file.basename, await app.vault.cachedRead(file)));
+        const design = parseDesign(file.basename, await app.vault.cachedRead(file));
+        designs.push(design);
+        for (const { label, formula } of design.sections.flatMap((section) => section.rows)) {
+          if (formula instanceof Error) errors.push(`${file.basename}, ${label}: ${formula.message}`);
+        }
       } catch (error) {
         errors.push(`${file.basename}: ${error.message}`);
       }
@@ -359,11 +570,11 @@ var ReplaceModal = class extends import_obsidian3.Modal {
 };
 
 // src/main.ts
-var DEFAULT_FOLDER = "Infobox designs";
+var DEFAULTS = { designFolder: "Infobox designs", yearNote: "Vault Hub" };
 var InfoboxPlugin = class extends import_obsidian4.Plugin {
   constructor() {
     super(...arguments);
-    this.designFolder = DEFAULT_FOLDER;
+    this.settings = { ...DEFAULTS };
     this.designs = [];
     this.designErrors = [];
     this.boxes = /* @__PURE__ */ new Set();
@@ -371,8 +582,7 @@ var InfoboxPlugin = class extends import_obsidian4.Plugin {
     this.openSections = /* @__PURE__ */ new Map();
   }
   async onload() {
-    const saved = await this.loadData();
-    this.designFolder = saved?.designFolder || DEFAULT_FOLDER;
+    this.settings = { ...DEFAULTS, ...await this.loadData() };
     this.addSettingTab(new InfoboxSettings(this.app, this));
     this.registerMarkdownCodeBlockProcessor("infobox", (code, el, ctx) => {
       ctx.addChild(new Infobox(el, this, ctx.sourcePath, code));
@@ -381,7 +591,7 @@ var InfoboxPlugin = class extends import_obsidian4.Plugin {
       void this.reloadDesigns();
       const reload = (0, import_obsidian4.debounce)(() => void this.reloadDesigns(), 300, true);
       const check = (path) => {
-        if (path.startsWith(`${this.designFolder}/`)) reload();
+        if (path.startsWith(`${this.settings.designFolder}/`)) reload();
       };
       const { vault } = this.app;
       this.registerEvent(vault.on("create", (file) => check(file.path)));
@@ -396,7 +606,7 @@ var InfoboxPlugin = class extends import_obsidian4.Plugin {
     });
   }
   async reloadDesigns() {
-    const { designs, errors } = await loadDesigns(this.app, this.designFolder);
+    const { designs, errors } = await loadDesigns(this.app, this.settings.designFolder);
     this.designs = designs;
     this.designErrors = errors;
     for (const error of errors) console.warn(`Campaign Infobox: ${error}`);
@@ -404,9 +614,14 @@ var InfoboxPlugin = class extends import_obsidian4.Plugin {
   }
   async setDesignFolder(value) {
     const path = value.trim() ? (0, import_obsidian4.normalizePath)(value.trim()) : "";
-    this.designFolder = path && path !== "/" ? path : DEFAULT_FOLDER;
-    await this.saveData({ designFolder: this.designFolder });
+    this.settings.designFolder = path && path !== "/" ? path : DEFAULTS.designFolder;
+    await this.saveData(this.settings);
     await this.reloadDesigns();
+  }
+  async setYearNote(value) {
+    this.settings.yearNote = value.trim().replace(/\.md$/, "") || DEFAULTS.yearNote;
+    await this.saveData(this.settings);
+    for (const box of this.boxes) box.draw();
   }
 };
 var InfoboxSettings = class extends import_obsidian4.PluginSettingTab {
@@ -418,7 +633,7 @@ var InfoboxSettings = class extends import_obsidian4.PluginSettingTab {
     const { containerEl, plugin } = this;
     containerEl.empty();
     new import_obsidian4.Setting(containerEl).setName("Design folder").setDesc("The folder in your vault that holds the infobox designs, one note each.").addText((text) => {
-      text.setPlaceholder(DEFAULT_FOLDER).setValue(plugin.designFolder);
+      text.setPlaceholder(DEFAULTS.designFolder).setValue(plugin.settings.designFolder);
       text.onChange((value) => void plugin.setDesignFolder(value));
       new FolderSuggest(this.app, text.inputEl, (path) => {
         text.setValue(path);
@@ -428,17 +643,20 @@ var InfoboxSettings = class extends import_obsidian4.PluginSettingTab {
     new import_obsidian4.Setting(containerEl).setName("Import designs").setDesc("Download the design notes from the plugin's GitHub repo into the design folder. It asks before replacing any of yours.").addButton(
       (button) => button.setButtonText("Import").onClick(async () => {
         button.setDisabled(true);
-        await importDesigns(this.app, plugin.designFolder);
+        await importDesigns(this.app, plugin.settings.designFolder);
         await plugin.reloadDesigns();
         this.display();
       })
+    );
+    new import_obsidian4.Setting(containerEl).setName("Campaign years note").setDesc("The note with the current year of each campaign, in properties such as year-LiS. The ending matches the campaign's tag.").addText(
+      (text) => text.setPlaceholder(DEFAULTS.yearNote).setValue(plugin.settings.yearNote).onChange((value) => void plugin.setYearNote(value))
     );
     const status = containerEl.createDiv({ cls: "setting-item-description" });
     status.createEl("p", {
       text: plugin.designs.length ? `Designs in use: ${plugin.designs.map((design) => design.name).join(", ")}.` : "No designs in this folder yet."
     });
     if (plugin.designErrors.length) {
-      status.createEl("p", { text: "These notes couldn't be read as designs:" });
+      status.createEl("p", { text: "Problems in your designs:" });
       const list2 = status.createEl("ul");
       for (const error of plugin.designErrors) list2.createEl("li", { text: error });
     }
