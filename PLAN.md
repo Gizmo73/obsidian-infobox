@@ -118,13 +118,15 @@ The current box, using the plugin's own class names. It follows `--campaign-colo
 
 ## Moving over 1,817 notes
 
-A command that works on one type at a time, shows its changes first, and can undo them.
+A command, with a button for it in the plugin's settings. It works on one type at a time, shows its changes first, and can undo them. Not built yet.
 
 1. Fix the 19 notes with broken properties, and the wrong field names in the Deity, Vehicle, Point of Interest, Geography and Landmass templates.
 2. Add `LiS` to the 88 untagged NPCs, as a previewed step.
 3. Update the templates, so new notes start with the new box.
 4. Try one small type, then NPCs and deities, then the 1,517 creatures.
 5. In each note, swap the old box for the block, and remove the hidden list blocks and `*_display` properties. Boxes that don't match a known version are listed, not changed.
+   - Tabs need no copying when they show the images the design already reads: `art` and `art1`, or `artSymbol` and `art` for deities. All 237 notes with tabs do.
+   - Tabs with other names keep them, as `tabs: [...]` in the new block. Tabs showing anything else are listed, not changed.
 6. Remove `cr-proper` only after `Database - Bestiary.base` stops using it. Creature properties shrink after that.
 
 ## Test before building the rest
