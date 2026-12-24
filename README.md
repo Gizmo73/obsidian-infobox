@@ -1,0 +1,39 @@
+# Campaign Infobox
+
+An Obsidian plugin that draws an infobox beside a note from its properties. Made for my own vault. [PLAN.md](PLAN.md) has the full plan.
+
+**This is an early test build**, for checking that text wraps beside the box. It shows properties, links, one image with its caption, and sections that open and close. Image tabs, calculated rows and reading statblocks aren't built yet.
+
+## Install
+
+1. Make a folder called `campaign-infobox` in the vault's `.obsidian/plugins`.
+2. Put `main.js`, `manifest.json` and `styles.css` from this repo in it.
+3. Restart Obsidian, then turn on **Campaign Infobox** in Settings → Community plugins.
+4. In its settings, choose a design folder and select **Import**.
+
+## Use
+
+Add an empty `infobox` code block to the top of a note:
+
+````
+```infobox
+```
+````
+
+The design is chosen by the note's tag. To pick one yourself, put `design: NPC` inside the block.
+
+## Designs
+
+Each note in the design folder is one design, and its `yaml` block says what the box shows. Editing it updates every open box. The ones in [designs](designs) are the starting set.
+
+- `order`: if a note's tags match two designs, the lower number wins.
+- A `-` after a section's name makes it start closed.
+
+**Import** adds any designs you don't have. If yours differ from the repo's, it asks before replacing them.
+
+## Build
+
+```
+npm install
+npm run build
+```

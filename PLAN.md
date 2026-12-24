@@ -20,6 +20,7 @@ Kept in the vault, one note per design, in a folder picked in settings. The vaul
 NPC:
 
 ```yaml
+order: 30
 tag: NPC
 images:
   - art: Standard
@@ -55,6 +56,7 @@ sections:
 Creature:
 
 ```yaml
+order: 40
 tag: Creature
 images:
   - art
@@ -66,6 +68,8 @@ sections:
       - Challenge Rating: { statblock: [cr, cr_role], or: [cr, creatureRole] }
 ```
 
+- `order` decides between two matching designs: the lower number wins.
+- The starting set is in this repo's `designs` folder. **Import** in the plugin's settings downloads it into the design folder, and asks before replacing any that differ.
 - Lists go on separate lines, links work, and empty rows and sections are hidden.
 - Click a section heading to close or open it. As with callouts, a `-` after the name in the design means it starts closed. Opening one isn't saved to the note.
 - A row can read another note: `Arrival Time: { note: Travel Calculator, field: arrivalTime }`.
@@ -90,7 +94,7 @@ A row can have a formula instead of a property. It's written once in the design,
 - Status: { formula: 'if(died, "Dead", "Alive")' }
 ```
 
-- A name means that property in the note. Names with spaces go in square brackets: `[raised by]`.
+- A name means that property in the note. Names with spaces, or values inside another property, go in square brackets: `[raised by]`, `[fc-date.day]`.
 - `year` is built in: the year of the note's own campaign, from `Vault Hub`.
 - `a or b` uses the first one that isn't empty.
 - Version 1 has `+ - * /`, comparisons, `if()`, `round()` and joining text. It isn't JavaScript, so a design can't run code.
@@ -116,7 +120,7 @@ The current box, using the plugin's own class names. It follows `--campaign-colo
 
 A command that works on one type at a time, shows its changes first, and can undo them.
 
-1. Fix the 19 notes with broken properties, and the wrong field names in the Deity, Vehicle and Point of Interest templates.
+1. Fix the 19 notes with broken properties, and the wrong field names in the Deity, Vehicle, Point of Interest, Geography and Landmass templates.
 2. Add `LiS` to the 88 untagged NPCs, as a previewed step.
 3. Update the templates, so new notes start with the new box.
 4. Try one small type, then NPCs and deities, then the 1,517 creatures.
@@ -125,7 +129,14 @@ A command that works on one type at a time, shows its changes first, and can und
 
 ## Test before building the rest
 
-- Text wraps beside the block in Live Preview, including while it's being edited.
-- The box works on mobile.
+Checked in Obsidian 1.16.2 on Linux with the ITS theme, using a made-up note:
+
+- Text wraps beside the box in Live Preview and Reading view, and `[!blank|clear]` ends it.
+- Clicking and typing beside the box work. With the cursor in the block it shows as code, and the box comes back afterwards.
+- Links work on hover, click and Ctrl+click.
 - Renaming an image keeps the link's text.
-- Links from properties work on hover and click.
+- In Obsidian's phone emulation, the box is full width above the text.
+
+Still to check: the real vault with its own snippets, and a real phone.
+
+Known problem: in Live Preview, scrolling down can make the box vanish just before its end leaves the screen, and the page jumps. Obsidian stops drawing the block once its line is far enough above the screen. The old callout does the same.

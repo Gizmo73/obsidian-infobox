@@ -1,0 +1,202 @@
+import { Keymap, MarkdownRenderChild, parseFrontMatterTags, parseYaml, TFile } from "obsidian";
+import type InfoboxPlugin from "./main";
+import type { Design, Section, Source } from "./designs";
+
+const isEmpty = (value: unknown): boolean =>
+	value == null || value === "" || (Array.isArray(value) && value.every(isEmpty));
+
+/** `[[path|text]]` or `![[path|text]]`, when that is the whole value. */
+function parseLink(value: unknown): { path: string; text: string } | null {
+	const match = typeof value === "string" && value.trim().match(/^!?\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/);
+	return match ? { path: match[1].trim(), text: (match[2] ?? "").trim() } : null;
+}
+
+export class Infobox extends MarkdownRenderChild {
+	private drawn = "";
+	/** Other notes whose properties this box shows. */
+	private readsFrom = new Set<string>();
+
+	constructor(
+		container: HTMLElement,
+		private plugin: InfoboxPlugin,
+		private sourcePath: string,
+		private code: string,
+	) {
+		super(container);
+	}
+
+	onload() {
+		this.plugin.boxes.add(this);
+		this.registerEvent(
+			this.plugin.app.metadataCache.on("changed", (file) => {
+				if (file.path === this.sourcePath || this.readsFrom.has(file.path)) this.draw();
+			}),
+		);
+		this.draw();
+	}
+
+	onunload() {
+		this.plugin.boxes.delete(this);
+	}
+
+	private properties(path: string): Record<string, unknown> {
+		return this.plugin.app.metadataCache.getCache(path)?.frontmatter ?? {};
+	}
+
+	private findDesign(properties: Record<string, unknown>): Design | string {
+		const { designs } = this.plugin;
+		let wanted: unknown;
+		try {
+			wanted = parseYaml(this.code)?.design;
+		} catch {
+			return "The text in this infobox block isn't valid YAML.";
+		}
+		if (wanted) {
+			const name = String(wanted).toLowerCase();
+			return designs.find((d) => d.name.toLowerCase() === name) ?? `There's no infobox design called "${wanted}".`;
+		}
+		if (!designs.length) return "No infobox designs found. Import them in the Campaign Infobox settings.";
+		const tags = (parseFrontMatterTags(properties) ?? []).map((tag) => tag.slice(1).toLowerCase());
+		return (
+			designs.find((d) => tags.includes(d.tag.toLowerCase())) ??
+			"No infobox design matches this note's tags."
+		);
+	}
+
+	private read(source: Source, own: Record<string, unknown>): unknown {
+		if (source.note) {
+			const file = this.plugin.app.metadataCache.getFirstLinkpathDest(source.note, this.sourcePath);
+			if (!file) return null;
+			this.readsFrom.add(file.path);
+			return this.properties(file.path)[source.field ?? ""];
+		}
+		if (source.field) return own[source.field];
+		// Reading the statblock itself comes later, so use the properties it falls back to.
+		if (source.or) {
+			const values = [source.or].flat().map((field) => own[field]).filter((v) => !isEmpty(v));
+			return values.length > 1 ? values.join(" ") : values[0];
+		}
+		return null;
+	}
+
+	/** Skips the work when nothing the box shows has changed, unless `force` is set. */
+	draw(force = false) {
+		const own = this.properties(this.sourcePath);
+		const design = this.findDesign(own);
+		this.readsFrom.clear();
+
+		if (typeof design === "string") {
+			this.drawn = "";
+			this.containerEl.empty();
+			this.containerEl.createDiv({ cls: "cinfobox-message", text: design });
+			return;
+		}
+
+		const image = this.pickImage(design, own);
+		const sections = design.sections
+			.map((section) => ({
+				section,
+				rows: section.rows
+					.map((row) => ({
+						label: row.label,
+						later: !!row.source.formula,
+						value: this.read(row.source, own),
+					}))
+					.filter((row) => row.later || !isEmpty(row.value)),
+			}))
+			.filter(({ rows }) => rows.length > 0);
+
+		const drawn = JSON.stringify([design.name, image, sections]);
+		if (!force && drawn === this.drawn) return;
+		this.drawn = drawn;
+
+		this.containerEl.empty();
+		const box = this.containerEl.createDiv({ cls: "cinfobox" });
+		if (image) this.drawImage(box, image);
+		for (const { section, rows } of sections) {
+			const table = this.drawSection(box, section);
+			for (const row of rows) {
+				const line = table.createDiv({ cls: "cinfobox-row" });
+				line.createDiv({ cls: "cinfobox-label", text: row.label });
+				const cell = line.createDiv({ cls: "cinfobox-value" });
+				if (row.later) cell.createSpan({ cls: "cinfobox-later", text: "Not built yet" });
+				else for (const value of [row.value].flat()) if (!isEmpty(value)) this.drawValue(cell.createDiv(), value);
+			}
+		}
+	}
+
+	/** The first real image, or else the first placeholder. */
+	private pickImage(design: Design, own: Record<string, unknown>): string | null {
+		const images = design.images
+			.map(({ field }) => own[field])
+			.filter((value): value is string => typeof value === "string" && value !== "");
+		const isPlaceholder = (value: string) =>
+			/^placeholder/i.test((parseLink(value)?.path ?? value).split("/").pop() ?? "");
+		return images.find((value) => !isPlaceholder(value)) ?? images[0] ?? null;
+	}
+
+	private drawImage(box: HTMLElement, value: string) {
+		const { app } = this.plugin;
+		const link = parseLink(value);
+		const path = link?.path ?? value;
+		const file = app.metadataCache.getFirstLinkpathDest(path, this.sourcePath);
+		const src = file instanceof TFile ? app.vault.getResourcePath(file) : /^https?:\/\//.test(path) ? path : null;
+		const figure = box.createEl("figure", { cls: "cinfobox-image" });
+		if (src) figure.createEl("img", { attr: { src, alt: link?.text ?? "" } });
+		else figure.createDiv({ cls: "cinfobox-later", text: `Image not found: ${path}` });
+		if (link?.text) figure.createEl("figcaption", { text: link.text });
+	}
+
+	private drawSection(box: HTMLElement, section: Section): HTMLElement {
+		const key = `${this.sourcePath}\n${section.title}`;
+		const details = box.createEl("details", { cls: "cinfobox-section" });
+		details.open = this.plugin.openSections.get(key) ?? !section.closed;
+		details.addEventListener("toggle", () => this.plugin.openSections.set(key, details.open));
+		this.drawValue(details.createEl("summary"), section.title);
+		return details.createDiv({ cls: "cinfobox-rows" });
+	}
+
+	private drawValue(parent: HTMLElement, value: unknown) {
+		const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+		// Links can sit inside other text, such as "[[Druid]] of the [[Moon]]".
+		for (const part of text.split(/(\[\[[^\]]+\]\])/)) {
+			const link = parseLink(part);
+			if (link) this.drawLink(parent, link.path, link.text || link.path);
+			else if (part) parent.appendText(part);
+		}
+	}
+
+	private drawLink(parent: HTMLElement, path: string, text: string) {
+		const { app } = this.plugin;
+		const link = parent.createEl("a", {
+			cls: "internal-link",
+			text,
+			href: path,
+			attr: { "data-href": path },
+		});
+		const target = path.split("#")[0];
+		if (target && !app.metadataCache.getFirstLinkpathDest(target, this.sourcePath)) link.addClass("is-unresolved");
+
+		const open = (event: MouseEvent) => {
+			event.preventDefault();
+			// Reading view would otherwise open the link a second time.
+			event.stopPropagation();
+			void app.workspace.openLinkText(path, this.sourcePath, Keymap.isModEvent(event));
+		};
+		link.addEventListener("click", open);
+		link.addEventListener("auxclick", (event) => {
+			if (event.button === 1) open(event);
+		});
+		link.addEventListener("mouseover", (event) => {
+			event.stopPropagation();
+			app.workspace.trigger("hover-link", {
+				event,
+				source: "preview",
+				hoverParent: this,
+				targetEl: link,
+				linktext: path,
+				sourcePath: this.sourcePath,
+			});
+		});
+	}
+}
