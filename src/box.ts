@@ -125,7 +125,8 @@ export class Infobox extends MarkdownRenderChild {
 			const table = this.drawSection(box, section);
 			for (const row of rows) {
 				const line = table.createDiv({ cls: "cinfobox-row" });
-				line.createDiv({ cls: "cinfobox-label", text: row.label });
+				// Real bold text, so it takes the bold colour set by the theme or a snippet.
+				line.createEl("strong", { cls: "cinfobox-label", text: row.label });
 				const cell = line.createDiv({ cls: "cinfobox-value" });
 				if (row.later) cell.createSpan({ cls: "cinfobox-later", text: "Not built yet" });
 				else for (const value of [row.value].flat()) if (!isEmpty(value)) this.drawValue(cell.createDiv(), value);

@@ -120,7 +120,7 @@ var Infobox = class extends import_obsidian.MarkdownRenderChild {
       const table = this.drawSection(box, section);
       for (const row of rows) {
         const line = table.createDiv({ cls: "cinfobox-row" });
-        line.createDiv({ cls: "cinfobox-label", text: row.label });
+        line.createEl("strong", { cls: "cinfobox-label", text: row.label });
         const cell = line.createDiv({ cls: "cinfobox-value" });
         if (row.later) cell.createSpan({ cls: "cinfobox-later", text: "Not built yet" });
         else for (const value of [row.value].flat()) if (!isEmpty(value)) this.drawValue(cell.createDiv(), value);
