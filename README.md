@@ -2,7 +2,7 @@
 
 An Obsidian plugin that draws an infobox beside a note from its properties. Made for my own vault. [PLAN.md](PLAN.md) has the full plan.
 
-**This is an early test build**, for checking that text wraps beside the box. It shows properties, links, images with captions and tabs, sections that open and close, and calculated rows. Reading statblocks isn't built yet, so creature rows use the note's properties.
+It shows properties, links, images with captions and tabs, sections that open and close, calculated rows, and values from a note's statblock.
 
 ## Install
 
@@ -37,6 +37,17 @@ Each note in the design folder is one design, and its `yaml` block says what the
 
 - `order`: if a note's tags match two designs, the lower number wins.
 - A `-` after a section's name makes it start closed.
+
+### Values from other places
+
+```yaml
+- Type: { statblock: type, or: type }
+- Challenge Rating: { statblock: [cr, cr_role], or: [cr, creatureRole] }
+- Arrival Time: { note: Travel Calculator, field: arrivalTime }
+```
+
+- `statblock` reads the first `statblock` code block in the same note. If it doesn't have the value, `or` gives the properties to use instead.
+- `note` and `field` read a property of another note.
 
 ### Calculated rows
 

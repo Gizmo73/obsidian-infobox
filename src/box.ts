@@ -2,6 +2,7 @@ import { Keymap, MarkdownRenderChild, parseFrontMatterTags, parseYaml, TFile } f
 import type InfoboxPlugin from "./main";
 import type { Design, Row, Section, Source } from "./designs";
 import { campaignYear, findProperty } from "./formula";
+import { findStatblock } from "./statblock";
 
 const isEmpty = (value: unknown): boolean =>
 	value == null || value === "" || (Array.isArray(value) && value.every(isEmpty));
@@ -21,6 +22,8 @@ export class Infobox extends MarkdownRenderChild {
 	private drawn = "";
 	/** Which image is showing. Kept while the box redraws, but not saved. */
 	private tab = 0;
+	/** Read from the note the first time a design needs it, so other notes skip the work. */
+	private statblock: ReturnType<typeof findStatblock> | undefined;
 	/** Other notes whose properties this box shows. */
 	private readsFrom = new Set<string>();
 
@@ -36,8 +39,10 @@ export class Infobox extends MarkdownRenderChild {
 	onload() {
 		this.plugin.boxes.add(this);
 		this.registerEvent(
-			this.plugin.app.metadataCache.on("changed", (file) => {
-				if (file.path === this.sourcePath || this.readsFrom.has(file.path)) this.draw();
+			this.plugin.app.metadataCache.on("changed", (file, text) => {
+				const isOwn = file.path === this.sourcePath;
+				if (isOwn && this.statblock !== undefined) this.statblock = findStatblock(text);
+				if (isOwn || this.readsFrom.has(file.path)) this.draw();
 			}),
 		);
 		this.draw();
@@ -45,6 +50,14 @@ export class Infobox extends MarkdownRenderChild {
 
 	onunload() {
 		this.plugin.boxes.delete(this);
+	}
+
+	private async loadStatblock() {
+		const file = this.plugin.app.vault.getAbstractFileByPath(this.sourcePath);
+		const text = file instanceof TFile ? await this.plugin.app.vault.cachedRead(file) : "";
+		// An edit may have brought newer text while this was being read.
+		if (this.statblock === undefined) this.statblock = findStatblock(text);
+		if (this.plugin.boxes.has(this)) this.draw(true);
 	}
 
 	private properties(path: string): Record<string, unknown> {
@@ -73,17 +86,24 @@ export class Infobox extends MarkdownRenderChild {
 			return this.properties(file.path)[source.field ?? ""];
 		}
 		if (source.field) return own[source.field];
-		// Reading the statblock itself comes later, so use the properties it falls back to.
-		if (source.or) {
-			const values = [source.or].flat().map((field) => own[field]).filter((v) => !isEmpty(v));
-			return values.length > 1 ? values.join(" ") : values[0];
+		if (source.statblock) {
+			if (this.statblock instanceof Error) throw this.statblock;
+			const value = this.join(this.statblock ?? {}, source.statblock);
+			if (!isEmpty(value)) return value;
 		}
+		if (source.or) return this.join(own, source.or);
 		return null;
 	}
 
+	/** Several fields share one row, such as CR and role. */
+	private join(values: Record<string, unknown>, fields: string | string[]): unknown {
+		const filled = [fields].flat().map((field) => values[field]).filter((value) => !isEmpty(value));
+		return filled.length > 1 ? filled.map((value) => [value].flat().join(", ")).join(" ") : filled[0];
+	}
+
 	private calculate(row: Row, own: Record<string, unknown>): { value?: unknown; error?: string } {
-		if (!row.formula) return { value: this.read(row.source, own) };
 		try {
+			if (!row.formula) return { value: this.read(row.source, own) };
 			if (row.formula instanceof Error) throw row.formula;
 			return {
 				value: row.formula((name, bracketed) =>
@@ -120,6 +140,12 @@ export class Infobox extends MarkdownRenderChild {
 			this.drawn = "";
 			this.containerEl.empty();
 			this.containerEl.createDiv({ cls: "cinfobox-message", text: design });
+			return;
+		}
+
+		const rows = design.sections.flatMap((section) => section.rows);
+		if (this.statblock === undefined && rows.some((row) => row.source.statblock)) {
+			void this.loadStatblock();
 			return;
 		}
 

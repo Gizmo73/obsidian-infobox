@@ -73,7 +73,7 @@ sections:
 - Lists go on separate lines, links work, and empty rows and sections are hidden.
 - Click a section heading to close or open it. As with callouts, a `-` after the name in the design means it starts closed. Opening one isn't saved to the note.
 - A row can read another note: `Arrival Time: { note: Travel Calculator, field: arrivalTime }`.
-- Creature values come from the `statblock` block in the same note, or else its properties. The bridge plugin isn't needed. Environment stays a property, because almost no statblocks have it.
+- Creature values come from the `statblock` block in the same note, or else its properties. If the block can't be read, the row says so. The bridge plugin isn't needed. Environment stays a property, because almost no statblocks have it.
 
 ## Images and tabs
 
