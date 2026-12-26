@@ -9,6 +9,8 @@ import { alternativeName, isEmpty, isPlaceholder, parseLink } from "./values";
 interface Picture {
 	tab: string;
 	value: string;
+	/** Null if it can't be found. */
+	src: string | null;
 }
 
 export class Infobox extends MarkdownRenderChild {
@@ -22,6 +24,7 @@ export class Infobox extends MarkdownRenderChild {
 	/** Set once the box shows marriages, which can change when someone else's note does. */
 	private lineage: ReturnType<typeof findLineage> = null;
 	private stopLineage = () => {};
+	private missingImage = false;
 	private drawSoon = debounce(() => this.draw(), 300, true);
 
 	constructor(
@@ -49,6 +52,17 @@ export class Infobox extends MarkdownRenderChild {
 		this.plugin.boxes.delete(this);
 		this.stopLineage();
 		this.drawSoon.cancel();
+	}
+
+	/** Obsidian may keep the box when its note gets another name. */
+	renamed(from: string, to: string) {
+		if (this.sourcePath !== from) return;
+		this.sourcePath = to;
+		this.drawSoon();
+	}
+
+	retryImages() {
+		if (this.missingImage) this.draw();
 	}
 
 	private marriages(own: Record<string, unknown>): string[] {
@@ -79,11 +93,11 @@ export class Infobox extends MarkdownRenderChild {
 			const name = String(wanted).toLowerCase();
 			return designs.find((d) => d.name.toLowerCase() === name) ?? `There's no infobox design called "${wanted}".`;
 		}
-		if (!designs.length) return "No infobox designs found. Import them in the Campaign Infobox settings.";
-		return (
-			matchDesign(designs, properties) ??
-			"No infobox design matches this note's tags."
-		);
+		const match = matchDesign(designs, properties);
+		if (match) return match;
+		if (this.plugin.designErrors.length) return `There's a mistake in your infobox designs. ${this.plugin.designErrors.join(" ")}`;
+		const tags = [...new Set(designs.map((design) => design.tag))].sort().join(", ");
+		return `Give this note one of these tags for its infobox: ${tags}. Or name a design in the block, such as "design: NPC".`;
 	}
 
 	private read(source: Source, own: Record<string, unknown>): unknown {
@@ -97,7 +111,7 @@ export class Infobox extends MarkdownRenderChild {
 			if (source.lineage !== "marriages") throw new Error(`"lineage" can only be "marriages"`);
 			return this.marriages(own);
 		}
-		if (source.field) return own[source.field];
+		if (source.field) return findProperty(own, source.field);
 		if (source.statblock) {
 			if (this.statblock instanceof Error) throw this.statblock;
 			const value = this.join(this.statblock ?? {}, source.statblock);
@@ -109,7 +123,7 @@ export class Infobox extends MarkdownRenderChild {
 
 	/** Several fields share one row, such as CR and role. */
 	private join(values: Record<string, unknown>, fields: string | string[]): unknown {
-		const filled = [fields].flat().map((field) => values[field]).filter((value) => !isEmpty(value));
+		const filled = [fields].flat().map((field) => findProperty(values, field)).filter((value) => !isEmpty(value));
 		return filled.length > 1 ? filled.map((value) => [value].flat().join(", ")).join(" ") : filled[0];
 	}
 
@@ -162,6 +176,7 @@ export class Infobox extends MarkdownRenderChild {
 		}
 
 		const images = this.pickImages(design, own, options.tabs);
+		this.missingImage = images.some(({ src }) => !src);
 		const sections = design.sections
 			.map((section) => ({
 				section,
@@ -207,23 +222,23 @@ export class Infobox extends MarkdownRenderChild {
 
 		const filled = pictures
 			.map(({ field, tab }) => ({ tab, value: own[field] }))
-			.filter((picture): picture is Picture => typeof picture.value === "string" && picture.value.trim() !== "");
+			.filter((picture): picture is { tab: string; value: string } => typeof picture.value === "string" && picture.value.trim() !== "");
 		const real = filled.filter(({ value }) => !isPlaceholder(value));
 		const shown = real.length ? real : filled.slice(0, 1);
 
 		const custom = Array.isArray(names) ? names : [];
-		return shown.map(({ tab, value }, i) => ({ tab: isEmpty(custom[i]) ? tab : String(custom[i]), value }));
+		return shown.map(({ tab, value }, i) => ({ tab: isEmpty(custom[i]) ? tab : String(custom[i]), value, src: this.findImage(value) }));
 	}
 
 	private drawImages(box: HTMLElement, images: Picture[]) {
 		if (images.length < 2) {
-			if (images.length) this.drawImage(box, images[0].value);
+			if (images.length) this.drawImage(box, images[0]);
 			return;
 		}
 		// The attribute stops Obsidian opening a sidebar when the tabs are swiped on a phone.
 		const bar = box.createDiv({ cls: "cinfobox-tabs", attr: { role: "tablist", "data-ignore-swipe": "true" } });
 		const tabs = images.map(({ tab }) => bar.createDiv({ cls: "cinfobox-tab", text: tab, attr: { role: "tab" } }));
-		const panels = images.map(({ value }) => this.drawImage(box, value));
+		const panels = images.map((image) => this.drawImage(box, image));
 
 		const show = (chosen: number) => {
 			this.tab = chosen;
@@ -248,15 +263,19 @@ export class Infobox extends MarkdownRenderChild {
 		show(this.tab < images.length ? this.tab : 0);
 	}
 
-	private drawImage(box: HTMLElement, value: string): HTMLElement {
+	private findImage(value: string): string | null {
 		const { app } = this.plugin;
-		const link = parseLink(value);
-		const path = link?.path ?? value;
+		const path = parseLink(value)?.path ?? value;
 		const file = app.metadataCache.getFirstLinkpathDest(path, this.sourcePath);
-		const src = file instanceof TFile ? app.vault.getResourcePath(file) : /^https?:\/\//.test(path) ? path : null;
+		if (file instanceof TFile) return app.vault.getResourcePath(file);
+		return /^https?:\/\//.test(path) ? path : null;
+	}
+
+	private drawImage(box: HTMLElement, { value, src }: Picture): HTMLElement {
+		const link = parseLink(value);
 		const figure = box.createEl("figure", { cls: "cinfobox-image" });
 		if (src) figure.createEl("img", { attr: { src, alt: link?.text ?? "" } });
-		else figure.createDiv({ cls: "cinfobox-error", text: `Image not found: ${path}` });
+		else figure.createDiv({ cls: "cinfobox-error", text: `Image not found: ${link?.path ?? value}` });
 		if (link?.text) figure.createEl("figcaption", { text: link.text });
 		return figure;
 	}
@@ -265,8 +284,10 @@ export class Infobox extends MarkdownRenderChild {
 		const key = `${this.sourcePath}\n${section.title}`;
 		const details = box.createEl("details", { cls: "cinfobox-section" });
 		details.open = this.plugin.openSections.get(key) ?? !section.closed;
-		details.addEventListener("toggle", () => this.plugin.openSections.set(key, details.open));
-		this.drawValue(details.createEl("summary"), section.title);
+		const summary = details.createEl("summary");
+		// Only what's done by hand: "toggle" also comes when the box is drawn. The click is before it opens or closes.
+		summary.addEventListener("click", () => this.plugin.openSections.set(key, !details.open));
+		this.drawValue(summary, section.title);
 		return details.createDiv({ cls: "cinfobox-rows" });
 	}
 

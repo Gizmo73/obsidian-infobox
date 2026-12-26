@@ -1,24 +1,28 @@
-import { AbstractInputSuggest, debounce, normalizePath, Plugin, PluginSettingTab, Setting } from "obsidian";
-import type { App, TFolder } from "obsidian";
+import { AbstractInputSuggest, debounce, FuzzySuggestModal, normalizePath, Notice, Plugin, PluginSettingTab, Setting, TFile } from "obsidian";
+import type { App, Editor, TFolder } from "obsidian";
 import { Infobox } from "./box";
-import { Converter } from "./converter";
-import { loadDesigns, type Design } from "./designs";
-import { importDesigns } from "./import";
-import { convertJob, repairJob, tagJob, type Job } from "./jobs";
-import { JobModal } from "./job-modal";
+import { BUILT_IN } from "./built-in";
+import { loadDesigns, matchDesign, type Design } from "./designs";
+import { placeInfobox } from "./insert";
 
-const DEFAULTS = { designFolder: "Infobox designs", yearNote: "Vault Hub", campaignTags: "LiS, CoS, FH, OS" };
+const DEFAULTS = { designFolder: "Infobox designs", yearNote: "Vault Hub" };
 
 export default class InfoboxPlugin extends Plugin {
 	settings = { ...DEFAULTS };
 	designs: Design[] = [];
+	/** The names of those from the design folder. */
+	ownDesigns: string[] = [];
 	designErrors: string[] = [];
 	boxes = new Set<Infobox>();
 	/** Which sections were opened or closed by hand. Forgotten when Obsidian closes. */
 	openSections = new Map<string, boolean>();
 
 	async onload() {
-		this.settings = { ...DEFAULTS, ...(await this.loadData()) };
+		const saved = ((await this.loadData()) ?? {}) as Partial<typeof DEFAULTS>;
+		this.settings = {
+			designFolder: saved.designFolder ?? DEFAULTS.designFolder,
+			yearNote: saved.yearNote ?? DEFAULTS.yearNote,
+		};
 
 		this.addSettingTab(new InfoboxSettings(this.app, this));
 		this.registerMarkdownCodeBlockProcessor("infobox", (code, el, ctx) => {
@@ -26,19 +30,9 @@ export default class InfoboxPlugin extends Plugin {
 		});
 
 		this.addCommand({
-			id: "fix-broken-properties",
-			name: "Fix broken properties",
-			callback: () => this.openRepair(),
-		});
-		this.addCommand({
-			id: "add-campaign-tags",
-			name: "Add missing campaign tags",
-			callback: () => this.openTagger(),
-		});
-		this.addCommand({
-			id: "convert-old-infoboxes",
-			name: "Convert old infoboxes",
-			callback: () => this.openConverter(),
+			id: "insert-infobox",
+			name: "Insert infobox",
+			editorCallback: (editor, { file }) => this.insertInfobox(editor, file),
 		});
 
 		this.app.workspace.onLayoutReady(() => {
@@ -48,39 +42,69 @@ export default class InfoboxPlugin extends Plugin {
 				if (path.startsWith(`${this.settings.designFolder}/`)) reload();
 			};
 			const { vault } = this.app;
-			this.registerEvent(vault.on("create", (file) => check(file.path)));
+			// An image a box couldn't find may have arrived, such as from another device.
+			const retry = debounce(() => {
+				for (const box of this.boxes) box.retryImages();
+			}, 500, true);
+			this.registerEvent(
+				vault.on("create", (file) => {
+					check(file.path);
+					retry();
+				}),
+			);
 			this.registerEvent(vault.on("modify", (file) => check(file.path)));
 			this.registerEvent(vault.on("delete", (file) => check(file.path)));
 			this.registerEvent(
 				vault.on("rename", (file, oldPath) => {
 					check(file.path);
 					check(oldPath);
+					for (const box of this.boxes) box.renamed(oldPath, file.path);
+					retry();
 				}),
 			);
 		});
 	}
 
-	openRepair() {
-		this.openJob(repairJob(this.app, this.settings.designFolder));
+	/** Without a design for the note's tags, it asks which one to use. */
+	private insertInfobox(editor: Editor, file: TFile | null) {
+		const insert = (design?: string) => {
+			const { at, text } = placeInfobox(editor.getValue(), design);
+			const from = editor.offsetToPos(at);
+			if (text) editor.replaceRange(text, from);
+			else {
+				new Notice("This note has an infobox already.");
+				editor.setCursor(from);
+				editor.scrollIntoView({ from, to: from }, true);
+			}
+		};
+		const properties = (file && this.app.metadataCache.getFileCache(file)?.frontmatter) ?? {};
+		if (!placeInfobox(editor.getValue()).text || matchDesign(this.designs, properties)) insert();
+		else new DesignModal(this.app, this.designs, (design) => insert(design.name)).open();
 	}
 
-	openTagger() {
-		const tags = this.settings.campaignTags.split(/[\s,]+/).map((tag) => tag.replace(/^#/, "")).filter(Boolean);
-		this.openJob(tagJob(this.app, this.designs, this.settings.designFolder, tags));
-	}
-
-	openConverter() {
-		this.openJob(convertJob(this.app, this.designs, this.settings.designFolder));
-	}
-
-	private openJob(job: Job) {
-		const folder = `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/conversions`;
-		new JobModal(this.app, new Converter(this.app, folder), job, this.designs.length > 0).open();
+	/** Puts a built-in design in the design folder, if it isn't there yet, and opens it. */
+	async editDesign(name: string) {
+		const { vault, workspace } = this.app;
+		const folder = this.settings.designFolder;
+		const path = normalizePath(`${folder}/${name}.md`);
+		try {
+			let file = vault.getAbstractFileByPath(path);
+			if (!file) {
+				if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
+				file = await vault.create(path, BUILT_IN[name]);
+			}
+			if (file instanceof TFile) await workspace.getLeaf("tab").openFile(file);
+			return true;
+		} catch (error) {
+			new Notice(`Couldn't add the design to ${folder}: ${(error as Error).message}`);
+			return false;
+		}
 	}
 
 	async reloadDesigns() {
-		const { designs, errors } = await loadDesigns(this.app, this.settings.designFolder);
+		const { designs, own, errors } = await loadDesigns(this.app, this.settings.designFolder);
 		this.designs = designs;
+		this.ownDesigns = own;
 		this.designErrors = errors;
 		for (const error of errors) console.warn(`Campaign Infobox: ${error}`);
 		for (const box of this.boxes) box.draw(true);
@@ -93,15 +117,33 @@ export default class InfoboxPlugin extends Plugin {
 		await this.reloadDesigns();
 	}
 
-	async setCampaignTags(value: string) {
-		this.settings.campaignTags = value.trim() || DEFAULTS.campaignTags;
-		await this.saveData(this.settings);
-	}
-
 	async setYearNote(value: string) {
 		this.settings.yearNote = value.trim().replace(/\.md$/, "") || DEFAULTS.yearNote;
 		await this.saveData(this.settings);
 		for (const box of this.boxes) box.draw();
+	}
+}
+
+class DesignModal extends FuzzySuggestModal<Design> {
+	constructor(
+		app: App,
+		private designs: Design[],
+		private choose: (design: Design) => void,
+	) {
+		super(app);
+		this.setPlaceholder("What is this note about?");
+	}
+
+	getItems() {
+		return this.designs;
+	}
+
+	getItemText(design: Design) {
+		return design.name;
+	}
+
+	onChooseItem(design: Design) {
+		this.choose(design);
 	}
 }
 
@@ -117,33 +159,40 @@ class InfoboxSettings extends PluginSettingTab {
 		const { containerEl, plugin } = this;
 		containerEl.empty();
 
+		// Not on every key: each change reads the folder again.
+		const setFolder = debounce(async (value: string) => {
+			await plugin.setDesignFolder(value);
+			this.showDesigns(status);
+		}, 500, true);
 		new Setting(containerEl)
 			.setName("Design folder")
-			.setDesc("The folder in your vault that holds the infobox designs, one note each.")
+			.setDesc("Where your own designs are, one note each. They're used instead of the built-in ones with the same name or tag. It can be empty.")
 			.addText((text) => {
 				text.setPlaceholder(DEFAULTS.designFolder).setValue(plugin.settings.designFolder);
-				text.onChange((value) => void plugin.setDesignFolder(value));
+				text.onChange((value) => setFolder(value));
 				new FolderSuggest(this.app, text.inputEl, (path) => {
 					text.setValue(path);
-					void plugin.setDesignFolder(path);
+					setFolder(path);
 				});
 			});
 
+		let name = Object.keys(BUILT_IN)[0];
 		new Setting(containerEl)
-			.setName("Import designs")
-			.setDesc("Download the design notes from the plugin's GitHub repo into the design folder. It asks before replacing any of yours.")
+			.setName("Change a design")
+			.setDesc("Opens the design's note. A built-in design is copied to your design folder first.")
+			.addDropdown((dropdown) => {
+				for (const design of Object.keys(BUILT_IN)) dropdown.addOption(design, design);
+				dropdown.setValue(name).onChange((value) => (name = value));
+			})
 			.addButton((button) =>
-				button.setButtonText("Import").onClick(async () => {
-					button.setDisabled(true);
-					await importDesigns(this.app, plugin.settings.designFolder);
-					await plugin.reloadDesigns();
-					this.display();
+				button.setButtonText("Edit").onClick(async () => {
+					if (await plugin.editDesign(name)) (this.app as unknown as { setting?: { close(): void } }).setting?.close();
 				}),
 			);
 
 		new Setting(containerEl)
 			.setName("Campaign years note")
-			.setDesc("The note with the current year of each campaign, in properties such as year-LiS. The ending matches the campaign's tag.")
+			.setDesc("For ages: the note with the current year of each campaign, in properties such as year-LiS. The ending matches the campaign's tag.")
 			.addText((text) =>
 				text
 					.setPlaceholder(DEFAULTS.yearNote)
@@ -151,41 +200,20 @@ class InfoboxSettings extends PluginSettingTab {
 					.onChange((value) => void plugin.setYearNote(value)),
 			);
 
-		new Setting(containerEl)
-			.setName("Campaign tags")
-			.setDesc("The tags that say which campaign a note belongs to, separated by commas.")
-			.addText((text) =>
-				text
-					.setPlaceholder(DEFAULTS.campaignTags)
-					.setValue(plugin.settings.campaignTags)
-					.onChange((value) => void plugin.setCampaignTags(value)),
-			);
-
-		new Setting(containerEl)
-			.setName("Fix broken properties")
-			.setDesc("Fix common slips in notes whose properties Obsidian can't read. You see the changes first, and can undo them.")
-			.addButton((button) => button.setButtonText("Open").onClick(() => plugin.openRepair()));
-
-		new Setting(containerEl)
-			.setName("Add missing campaign tags")
-			.setDesc("Tag the notes that need a campaign to work out an age. You see the changes first, and can undo them.")
-			.addButton((button) => button.setButtonText("Open").onClick(() => plugin.openTagger()));
-
-		new Setting(containerEl)
-			.setName("Convert old infoboxes")
-			.setDesc("Swap the old infobox callouts for the new block, one type of note at a time. You see the changes first, and can undo them.")
-			.addButton((button) => button.setButtonText("Open").onClick(() => plugin.openConverter()));
-
 		const status = containerEl.createDiv({ cls: "setting-item-description" });
-		status.createEl("p", {
-			text: plugin.designs.length
-				? `Designs in use: ${plugin.designs.map((design) => design.name).join(", ")}.`
-				: "No designs in this folder yet.",
-		});
-		if (plugin.designErrors.length) {
+		this.showDesigns(status);
+	}
+
+	private showDesigns(status: HTMLElement) {
+		const { designs, ownDesigns, designErrors } = this.plugin;
+		const builtIn = designs.map((design) => design.name).filter((name) => !ownDesigns.includes(name));
+		status.empty();
+		if (ownDesigns.length) status.createEl("p", { text: `Your designs: ${[...ownDesigns].sort().join(", ")}.` });
+		if (builtIn.length) status.createEl("p", { text: `Built-in designs in use: ${builtIn.sort().join(", ")}.` });
+		if (designErrors.length) {
 			status.createEl("p", { text: "Problems in your designs:" });
 			const list = status.createEl("ul");
-			for (const error of plugin.designErrors) list.createEl("li", { text: error });
+			for (const error of designErrors) list.createEl("li", { text: error });
 		}
 	}
 }

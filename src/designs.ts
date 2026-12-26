@@ -1,6 +1,8 @@
 import { parseFrontMatterTags, parseYaml, TFile, TFolder, normalizePath } from "obsidian";
 import type { App } from "obsidian";
+import { BUILT_IN } from "./built-in";
 import { parseFormula, type Formula } from "./formula";
+import { withBuiltIn } from "./pick";
 
 /** What a row shows. A plain property name in a design becomes `{ field }`. */
 export interface Source {
@@ -100,8 +102,10 @@ export function matchDesign(designs: Design[], properties: Record<string, unknow
 	return designs.find((design) => tags.includes(design.tag.toLowerCase()));
 }
 
+/** The designs in the folder, and the built-in ones they don't replace. */
 export async function loadDesigns(app: App, folderPath: string) {
-	const designs: Design[] = [];
+	const own: Design[] = [];
+	const broken: string[] = [];
 	const errors: string[] = [];
 	const folder = app.vault.getAbstractFileByPath(normalizePath(folderPath));
 	if (folder instanceof TFolder) {
@@ -109,15 +113,16 @@ export async function loadDesigns(app: App, folderPath: string) {
 			if (!(file instanceof TFile) || file.extension !== "md") continue;
 			try {
 				const design = parseDesign(file.basename, await app.vault.cachedRead(file));
-				designs.push(design);
+				own.push(design);
 				for (const { label, formula } of design.sections.flatMap((section) => section.rows)) {
 					if (formula instanceof Error) errors.push(`${file.basename}, ${label}: ${formula.message}`);
 				}
 			} catch (error) {
+				broken.push(file.basename);
 				errors.push(`${file.basename}: ${(error as Error).message}`);
 			}
 		}
 	}
-	designs.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
-	return { designs, errors };
+	const builtIn = Object.entries(BUILT_IN).map(([name, text]) => parseDesign(name, text));
+	return { designs: withBuiltIn(own, broken, builtIn), own: own.map((design) => design.name), errors };
 }

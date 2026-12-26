@@ -4,7 +4,7 @@
 	"private": true,
 	"scripts": {
 		"test": "node --test test/*.ts",
-		"build": "tsc --noEmit && esbuild src/main.ts --bundle --external:obsidian --format=cjs --target=es2020 --outfile=main.js"
+		"build": "tsc --noEmit && esbuild src/main.ts --bundle --external:obsidian --format=cjs --target=es2020 --loader:.md=text --outfile=main.js"
 	},
 	"devDependencies": {
 		"esbuild": "^0.28.2",

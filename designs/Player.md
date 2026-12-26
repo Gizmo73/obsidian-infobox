@@ -11,9 +11,13 @@ sections:
       - Gender: gender
       - Pronouns: pronouns
       - Sexuality: sexuality
+      - Class: class
       - Age: { formula: "(died or year) - born" }
   - Family-:
+      - Mother: mother
+      - Father: father
       - Married: { lineage: marriages }
+      - Raised by: raised by
   - Info:
       - Languages: languages
       - Occupations: occupation

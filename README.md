@@ -1,28 +1,25 @@
 # Campaign Infobox
 
-An Obsidian plugin that draws an infobox beside a note from its properties. Made for my own vault. [PLAN.md](PLAN.md) has the full plan.
+An Obsidian plugin that draws an infobox beside a note from its properties. Made for my own campaign vault.
 
 It shows properties, links, images with captions and tabs, sections that open and close, calculated rows, and values from a note's statblock.
 
 ## Install
 
-With BRAT, add `Gizmo73/obsidian-infobox` as a beta plugin, then do steps 3 and 4. Or by hand:
-
-1. Make a folder called `campaign-infobox` in the vault's `.obsidian/plugins`.
-2. Put `main.js`, `manifest.json` and `styles.css` from this repo in it, and restart Obsidian.
-3. Turn on **Campaign Infobox** in Settings → Community plugins.
-4. In its settings, choose a design folder and select **Import**.
+With BRAT, add `Gizmo73/obsidian-infobox` as a beta plugin and turn it on. Or by hand: put `main.js`, `manifest.json` and `styles.css` from the latest release in `.obsidian/plugins/campaign-infobox`, restart Obsidian, and turn on **Campaign Infobox** in Settings → Community plugins.
 
 ## Use
 
-Add an empty `infobox` code block to the top of a note:
+Run the command **Insert infobox**. It adds this to the top of the note:
 
 ````
 ```infobox
 ```
 ````
 
-The design is chosen by the note's tag. To pick one yourself, put `design: NPC` inside the block.
+The note's tag chooses the design, such as `NPC`, `Creature` or `Settlement`. If it has none of those tags, the command asks what the note is about and puts, for example, `design: NPC` inside the block.
+
+Then fill in the note's properties. Empty rows are hidden.
 
 ### Images
 
@@ -33,7 +30,9 @@ The design is chosen by the note's tag. To pick one yourself, put `design: NPC` 
 
 ## Designs
 
-Each note in the design folder is one design, and its `yaml` block says what the box shows. Editing it updates every open box. The ones in [designs](designs) are the starting set.
+Designs for 17 kinds of note are built in. To change one, choose it under **Change a design** in the settings: that copies it to your design folder and opens it. Yours is then used instead of the built-in one with the same name or tag. Delete your copy to go back.
+
+Each note in the design folder is one design, and its `yaml` block says what the box shows. Editing it updates every open box. For a new kind of note, add a note of your own there.
 
 - `order`: if a note's tags match two designs, the lower number wins.
 - A `-` after a section's name makes it start closed.
@@ -63,24 +62,6 @@ Each note in the design folder is one design, and its `yaml` block says what the
 - `a or b` uses the first one that's filled in and isn't false.
 - You can use `+ - * /`, `= != < <= > >=`, `if(test, yes, no)` and `round(number, places)`. `+` also joins text.
 - If a sum needs something that's empty, the row is hidden. A mistake shows an error in the row, and mistakes in how a formula is written are also listed in the settings.
-
-**Import** adds any designs you don't have. If yours differ from the repo's, it asks before replacing them.
-
-## Change many notes at once
-
-There are three jobs, in the settings and the command palette. Do them in this order:
-
-1. **Fix broken properties** finds notes whose properties Obsidian can't read, and fixes common slips: an apostrophe inside single quotes, no space after a colon, or a value on the line below its name.
-2. **Add missing campaign tags** finds notes that can show an age but have none of the tags in the **Campaign tags** setting, and adds the one you choose. Templates are listed, but not changed.
-3. **Convert old infoboxes** swaps the old callouts for the new block, one type of note at a time. It also removes the hidden blocks and `*_display` properties the old box needed.
-
-For all three:
-
-- You see every note first. Select a note's name to see its changes, and untick any to leave out.
-- Nothing else in the note changes. Notes it isn't sure about are listed with the reason, and never changed.
-- **Undo** puts the last change back, whichever job made it, then the one before it. Notes edited since are left alone. The undo data is kept in the plugin's folder, so removing the plugin deletes it.
-
-Back up your vault first.
 
 ## Build
 
