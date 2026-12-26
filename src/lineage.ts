@@ -1,46 +1,48 @@
 import type { App } from "obsidian";
-import { findProperty } from "./formula";
-import { isEmpty } from "./values";
+import { findProperty } from "./formula.ts";
+import { isEmpty } from "./values.ts";
 
-/** The parts of the Lineage Family Tree plugin used here. */
-interface LineageIndex {
-	ensureBuilt(): void;
-	subscribe(listener: () => void): () => void;
-	store: {
-		spouses(id: string): string[];
-		info(id: string): { name: string; path: string | null };
-		marriedYear(id: string, spouse: string): number | null;
-	};
+interface Relative {
+	name: string;
+	/** Null when their note doesn't exist yet. */
+	path: string | null;
+	/** Of the marriage, or of the child's birth. */
+	year: number | null;
 }
 
-export function findLineage(app: App): LineageIndex | null {
-	const { plugins } = app as unknown as { plugins?: { plugins?: Record<string, { index?: LineageIndex }> } };
-	return plugins?.plugins?.["lineage-family-tree"]?.index ?? null;
+/** What the Lineage Family Tree plugin offers other plugins. */
+export interface Lineage {
+	marriages(path: string): Relative[];
+	children(path: string): Relative[];
+	onChange(listener: () => void): () => void;
 }
+
+export function findLineage(app: App): Lineage | null {
+	const { plugins } = app as unknown as { plugins?: { plugins?: Record<string, { api?: Lineage }> } };
+	return plugins?.plugins?.["lineage-family-tree"]?.api ?? null;
+}
+
+const link = ({ name, path }: Relative) => (path ? `[[${path.replace(/\.md$/, "")}|${name}]]` : `[[${name}]]`);
 
 /**
- * Marriages as "1410 to [[Name]]", oldest first, as Lineage's own list shows them.
- * Lineage also knows marriages recorded only on the other person's note. Without it, just the note's own are used.
+ * Marriages as "1410 to [[Name]]", oldest first. Lineage also knows those recorded only on the other person's
+ * note. Without it, just the note's own are used.
  */
-export function listMarriages(index: LineageIndex | null, path: string, own: Record<string, unknown>): string[] {
-	const marriages: { year: number | null; name: string; link: string }[] = [];
-	if (index) {
-		index.ensureBuilt();
-		const { store } = index;
-		for (const spouse of store.spouses(path)) {
-			const { name, path: note } = store.info(spouse);
-			const year = store.marriedYear(path, spouse) ?? store.marriedYear(spouse, path);
-			marriages.push({ year, name, link: note ? `[[${note.replace(/\.md$/, "")}|${name}]]` : `[[${name}]]` });
-		}
-	} else {
-		const years = [findProperty(own, "married")].flat();
-		for (const [i, spouse] of [findProperty(own, "spouse")].flat().entries()) {
-			if (isEmpty(spouse)) continue;
-			const year = isEmpty(years[i]) ? NaN : Number(years[i]);
-			marriages.push({ year: Number.isInteger(year) ? year : null, name: String(spouse), link: String(spouse) });
-		}
-	}
-	return marriages
-		.sort((a, b) => (a.year ?? Infinity) - (b.year ?? Infinity) || a.name.localeCompare(b.name))
-		.map(({ year, link }) => `${year ?? "?"} to ${link}`);
+export function listMarriages(lineage: Lineage | null, path: string, own: Record<string, unknown>): string[] {
+	const row = (year: number | null, spouse: string) => `${year ?? "?"} to ${spouse}`;
+	if (lineage) return lineage.marriages(path).map((spouse) => row(spouse.year, link(spouse)));
+
+	const years = [findProperty(own, "married")].flat();
+	return [findProperty(own, "spouse")]
+		.flat()
+		.map((spouse, i) => ({ spouse, year: isEmpty(years[i]) ? NaN : Number(years[i]) }))
+		.filter(({ spouse }) => !isEmpty(spouse))
+		.map(({ spouse, year }) => ({ spouse: String(spouse), year: Number.isInteger(year) ? year : null }))
+		.sort((a, b) => (a.year ?? Infinity) - (b.year ?? Infinity) || a.spouse.localeCompare(b.spouse))
+		.map(({ spouse, year }) => row(year, spouse));
+}
+
+/** Oldest first. Only Lineage knows them, as they're recorded on the children's notes. */
+export function listChildren(lineage: Lineage | null, path: string): string[] {
+	return lineage?.children(path).map(link) ?? [];
 }

@@ -11,7 +11,7 @@ export interface Source {
 	formula?: string;
 	statblock?: string | string[];
 	or?: string | string[];
-	/** `marriages`, from the Lineage Family Tree plugin. */
+	/** `marriages` or `children`, from the Lineage Family Tree plugin. */
 	lineage?: string;
 }
 

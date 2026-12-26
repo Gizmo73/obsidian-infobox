@@ -48,6 +48,7 @@ Each note in the design folder is one design, and its `yaml` block says what the
 - `statblock` reads the first `statblock` code block in the same note. If it doesn't have the value, `or` gives the properties to use instead.
 - `note` and `field` read a property of another note.
 - `{ lineage: marriages }` lists who the person married, such as "1410 to Ann", from the [Lineage Family Tree](https://github.com/Gizmo73/obsidian-lineage) plugin. It includes marriages recorded only on the other person's note. Without Lineage, it uses the note's own `spouse` and `married`.
+- `{ lineage: children }` lists everyone whose `mother` or `father` is this person, oldest first. It needs Lineage.
 
 ### Calculated rows
 

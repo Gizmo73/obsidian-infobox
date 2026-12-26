@@ -56,7 +56,7 @@ var Literature_default = "```yaml\norder: 90\ntag: Literature\nsections:\n  - De
 var Locale_default = "```yaml\norder: 53\ntag: Locale\nimages:\n  - art\nsections:\n  - Info:\n      - Aliases: aliases\n      - Locale Type: localeType\n      - Dominion: organisations\n      - Location: currentLocation\n```\n";
 
 // designs/NPC.md
-var NPC_default = '```yaml\norder: 30\ntag: NPC\nimages:\n  - art: Standard\n  - art1: Alternative\nsections:\n  - Bio:\n      - Voice: Voice\n      - Gender: gender\n      - Species: species\n      - Age: { formula: "(died or year) - born" }\n      - Pronouns: pronouns\n      - Sexuality: sexuality\n      - Aliases: aliases\n      - Titles: titles\n  - Dates:\n      - Born: born\n      - Died: died\n  - Family-:\n      - Mother: mother\n      - Father: father\n      - Married: { lineage: marriages }\n      - Raised by: raised by\n  - Info:\n      - Languages: languages\n      - Occupations: occupation\n      - Organisations: organisations\n      - Religions: religions\n      - Condition: condition\n      - Current Location: currentLocation\n```\n';
+var NPC_default = '```yaml\norder: 30\ntag: NPC\nimages:\n  - art: Standard\n  - art1: Alternative\nsections:\n  - Bio:\n      - Voice: Voice\n      - Gender: gender\n      - Species: species\n      - Age: { formula: "(died or year) - born" }\n      - Pronouns: pronouns\n      - Sexuality: sexuality\n      - Aliases: aliases\n      - Titles: titles\n  - Dates:\n      - Born: born\n      - Died: died\n  - Family-:\n      - Mother: mother\n      - Father: father\n      - Married: { lineage: marriages }\n      - Children: { lineage: children }\n      - Raised by: raised by\n  - Info:\n      - Languages: languages\n      - Occupations: occupation\n      - Organisations: organisations\n      - Religions: religions\n      - Condition: condition\n      - Current Location: currentLocation\n```\n';
 
 // designs/Organisation.md
 var Organisation_default = "```yaml\norder: 60\ntag: Organisation\nimages:\n  - art\nsections:\n  - Details:\n      - Aliases: aliases\n      - Type: organisationTypes\n      - Worship: worship\n      - HQ: hq\n  - Structure:\n      - Hierarchy: hierarchy\n      - Heads: heads\n      - Stewards: stewards\n      - Parent organisations: organisations\n```\n";
@@ -65,7 +65,7 @@ var Organisation_default = "```yaml\norder: 60\ntag: Organisation\nimages:\n  - 
 var Plane_default = "```yaml\norder: 58\ntag: Plane\nimages:\n  - art\nsections:\n  - Info:\n      - Aliases: aliases\n      - Dominion: organisations\n      - Location: currentLocation\n```\n";
 
 // designs/Player.md
-var Player_default = '```yaml\norder: 20\ntag: Character\nimages:\n  - art\nsections:\n  - Bio:\n      - Aliases: aliases\n      - Titles: titles\n      - Species: species\n      - Gender: gender\n      - Pronouns: pronouns\n      - Sexuality: sexuality\n      - Class: class\n      - Age: { formula: "(died or year) - born" }\n  - Family-:\n      - Mother: mother\n      - Father: father\n      - Married: { lineage: marriages }\n      - Raised by: raised by\n  - Info:\n      - Languages: languages\n      - Occupations: occupation\n      - Organisations: organisations\n      - Religions: religions\n      - Condition: condition\n      - Current Location: currentLocation\n```\n';
+var Player_default = '```yaml\norder: 20\ntag: Character\nimages:\n  - art\nsections:\n  - Bio:\n      - Aliases: aliases\n      - Titles: titles\n      - Species: species\n      - Gender: gender\n      - Pronouns: pronouns\n      - Sexuality: sexuality\n      - Class: class\n      - Age: { formula: "(died or year) - born" }\n  - Family-:\n      - Mother: mother\n      - Father: father\n      - Married: { lineage: marriages }\n      - Children: { lineage: children }\n      - Raised by: raised by\n  - Info:\n      - Languages: languages\n      - Occupations: occupation\n      - Organisations: organisations\n      - Religions: religions\n      - Condition: condition\n      - Current Location: currentLocation\n```\n';
 
 // designs/Point of Interest.md
 var Point_of_Interest_default = '```yaml\norder: 51\ntag: POI\nimages:\n  - art\nsections:\n  - Info:\n      - Aliases: aliases\n      - Type: poiType\n      - Dominion: organisations\n      - Owners: owners\n      - Assistants: assistants\n      - Location: currentLocation\n  - "[[Travel Calculator]]":\n      - Arrival Time: { note: Travel Calculator, field: arrivalTime }\n```\n';
@@ -383,27 +383,17 @@ var alternativeName = (number) => number > 1 ? `Alternative ${number}` : "Altern
 // src/lineage.ts
 function findLineage(app) {
   const { plugins } = app;
-  return plugins?.plugins?.["lineage-family-tree"]?.index ?? null;
+  return plugins?.plugins?.["lineage-family-tree"]?.api ?? null;
 }
-function listMarriages(index, path, own) {
-  const marriages = [];
-  if (index) {
-    index.ensureBuilt();
-    const { store } = index;
-    for (const spouse of store.spouses(path)) {
-      const { name, path: note } = store.info(spouse);
-      const year = store.marriedYear(path, spouse) ?? store.marriedYear(spouse, path);
-      marriages.push({ year, name, link: note ? `[[${note.replace(/\.md$/, "")}|${name}]]` : `[[${name}]]` });
-    }
-  } else {
-    const years = [findProperty(own, "married")].flat();
-    for (const [i, spouse] of [findProperty(own, "spouse")].flat().entries()) {
-      if (isEmpty(spouse)) continue;
-      const year = isEmpty(years[i]) ? NaN : Number(years[i]);
-      marriages.push({ year: Number.isInteger(year) ? year : null, name: String(spouse), link: String(spouse) });
-    }
-  }
-  return marriages.sort((a, b) => (a.year ?? Infinity) - (b.year ?? Infinity) || a.name.localeCompare(b.name)).map(({ year, link }) => `${year ?? "?"} to ${link}`);
+var link = ({ name, path }) => path ? `[[${path.replace(/\.md$/, "")}|${name}]]` : `[[${name}]]`;
+function listMarriages(lineage, path, own) {
+  const row = (year, spouse) => `${year ?? "?"} to ${spouse}`;
+  if (lineage) return lineage.marriages(path).map((spouse) => row(spouse.year, link(spouse)));
+  const years = [findProperty(own, "married")].flat();
+  return [findProperty(own, "spouse")].flat().map((spouse, i) => ({ spouse, year: isEmpty(years[i]) ? NaN : Number(years[i]) })).filter(({ spouse }) => !isEmpty(spouse)).map(({ spouse, year }) => ({ spouse: String(spouse), year: Number.isInteger(year) ? year : null })).sort((a, b) => (a.year ?? Infinity) - (b.year ?? Infinity) || a.spouse.localeCompare(b.spouse)).map(({ spouse, year }) => row(year, spouse));
+}
+function listChildren(lineage, path) {
+  return lineage?.children(path).map(link) ?? [];
 }
 
 // src/statblock.ts
@@ -433,7 +423,7 @@ var Infobox = class extends import_obsidian3.MarkdownRenderChild {
     this.tab = 0;
     /** Other notes whose properties this box shows. */
     this.readsFrom = /* @__PURE__ */ new Set();
-    /** Set once the box shows marriages, which can change when someone else's note does. */
+    /** Set once the box shows marriages or children, which can change when someone else's note does. */
     this.lineage = null;
     this.stopLineage = () => {
     };
@@ -465,15 +455,15 @@ var Infobox = class extends import_obsidian3.MarkdownRenderChild {
   retryImages() {
     if (this.missingImage) this.draw();
   }
-  marriages(own) {
+  family(rows, own) {
     const lineage = findLineage(this.plugin.app);
     if (lineage !== this.lineage) {
       this.stopLineage();
       this.lineage = lineage;
-      this.stopLineage = lineage?.subscribe(() => this.drawSoon()) ?? (() => {
+      this.stopLineage = lineage?.onChange(() => this.drawSoon()) ?? (() => {
       });
     }
-    return listMarriages(lineage, this.sourcePath, own);
+    return rows === "children" ? listChildren(lineage, this.sourcePath) : listMarriages(lineage, this.sourcePath, own);
   }
   async loadStatblock() {
     const file = this.plugin.app.vault.getAbstractFileByPath(this.sourcePath);
@@ -504,8 +494,8 @@ var Infobox = class extends import_obsidian3.MarkdownRenderChild {
       return this.properties(file.path)[source.field ?? ""];
     }
     if (source.lineage) {
-      if (source.lineage !== "marriages") throw new Error(`"lineage" can only be "marriages"`);
-      return this.marriages(own);
+      if (!["marriages", "children"].includes(source.lineage)) throw new Error(`"lineage" can only be "marriages" or "children"`);
+      return this.family(source.lineage, own);
     }
     if (source.field) return findProperty(own, source.field);
     if (source.statblock) {
@@ -640,11 +630,11 @@ var Infobox = class extends import_obsidian3.MarkdownRenderChild {
     return /^https?:\/\//.test(path) ? path : null;
   }
   drawImage(box, { value, src }) {
-    const link = parseLink(value);
+    const link2 = parseLink(value);
     const figure = box.createEl("figure", { cls: "cinfobox-image" });
-    if (src) figure.createEl("img", { attr: { src, alt: link?.text ?? "" } });
-    else figure.createDiv({ cls: "cinfobox-error", text: `Image not found: ${link?.path ?? value}` });
-    if (link?.text) figure.createEl("figcaption", { text: link.text });
+    if (src) figure.createEl("img", { attr: { src, alt: link2?.text ?? "" } });
+    else figure.createDiv({ cls: "cinfobox-error", text: `Image not found: ${link2?.path ?? value}` });
+    if (link2?.text) figure.createEl("figcaption", { text: link2.text });
     return figure;
   }
   drawSection(box, section) {
@@ -660,37 +650,37 @@ ${section.title}`;
   drawValue(parent, value) {
     const text = typeof value === "object" ? JSON.stringify(value) : String(value);
     for (const part of text.split(/(\[\[[^\]]+\]\])/)) {
-      const link = parseLink(part);
-      if (link) this.drawLink(parent, link.path, link.text || link.path);
+      const link2 = parseLink(part);
+      if (link2) this.drawLink(parent, link2.path, link2.text || link2.path);
       else if (part) parent.appendText(part);
     }
   }
   drawLink(parent, path, text) {
     const { app } = this.plugin;
-    const link = parent.createEl("a", {
+    const link2 = parent.createEl("a", {
       cls: "internal-link",
       text,
       href: path,
       attr: { "data-href": path }
     });
     const target = path.split("#")[0];
-    if (target && !app.metadataCache.getFirstLinkpathDest(target, this.sourcePath)) link.addClass("is-unresolved");
+    if (target && !app.metadataCache.getFirstLinkpathDest(target, this.sourcePath)) link2.addClass("is-unresolved");
     const open = (event) => {
       event.preventDefault();
       event.stopPropagation();
       void app.workspace.openLinkText(path, this.sourcePath, import_obsidian3.Keymap.isModEvent(event));
     };
-    link.addEventListener("click", open);
-    link.addEventListener("auxclick", (event) => {
+    link2.addEventListener("click", open);
+    link2.addEventListener("auxclick", (event) => {
       if (event.button === 1) open(event);
     });
-    link.addEventListener("mouseover", (event) => {
+    link2.addEventListener("mouseover", (event) => {
       event.stopPropagation();
       app.workspace.trigger("hover-link", {
         event,
         source: "preview",
         hoverParent: this,
-        targetEl: link,
+        targetEl: link2,
         linktext: path,
         sourcePath: this.sourcePath
       });

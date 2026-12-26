@@ -21,6 +21,7 @@ sections:
       - Mother: mother
       - Father: father
       - Married: { lineage: marriages }
+      - Children: { lineage: children }
       - Raised by: raised by
   - Info:
       - Languages: languages
