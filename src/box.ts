@@ -1,6 +1,7 @@
-import { debounce, Keymap, MarkdownRenderChild, parseFrontMatterTags, parseYaml, TFile } from "obsidian";
+import { debounce, type Events, Keymap, MarkdownRenderChild, parseFrontMatterTags, parseYaml, TFile } from "obsidian";
 import type InfoboxPlugin from "./main";
 import { matchDesign, type Design, type Row, type Section, type Source } from "./designs";
+import { BESTIARY_UPDATED, isExtending, withExtended } from "./extended";
 import { campaignYear, findProperty } from "./formula";
 import { findLineage, listChildren, listMarriages } from "./lineage";
 import { findStatblock } from "./statblock";
@@ -43,6 +44,11 @@ export class Infobox extends MarkdownRenderChild {
 				const isOwn = file.path === this.sourcePath;
 				if (isOwn && this.statblock !== undefined) this.statblock = findStatblock(text);
 				if (isOwn || this.readsFrom.has(file.path)) this.draw();
+			}),
+		);
+		this.registerEvent(
+			(this.plugin.app.workspace as Events).on(BESTIARY_UPDATED, () => {
+				if (isExtending(this.statblock)) this.drawSoon();
 			}),
 		);
 		this.draw();
@@ -114,7 +120,7 @@ export class Infobox extends MarkdownRenderChild {
 		if (source.field) return findProperty(own, source.field);
 		if (source.statblock) {
 			if (this.statblock instanceof Error) throw this.statblock;
-			const value = this.join(this.statblock ?? {}, source.statblock);
+			const value = this.join(withExtended(this.statblock ?? {}), source.statblock);
 			if (!isEmpty(value)) return value;
 		}
 		if (source.or) return this.join(own, source.or);

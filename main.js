@@ -380,6 +380,18 @@ function parseLink(value) {
 var isPlaceholder = (value) => /^placeholder/i.test((parseLink(value)?.path ?? value).split("/").pop() ?? "");
 var alternativeName = (number) => number > 1 ? `Alternative ${number}` : "Alternative";
 
+// src/extended.ts
+var BESTIARY_UPDATED = "fantasy-statblocks:bestiary:updated";
+var isExtending = (statblock) => !!statblock && !(statblock instanceof Error) && !isEmpty(statblock.extends);
+function withExtended(statblock, bestiary = window.FantasyStatblocks) {
+  if (!isExtending(statblock) || !bestiary?.isResolved()) return statblock;
+  const names = [statblock.extends].flat().map(String).reverse();
+  const inherited = Object.assign({}, ...names.map((name) => bestiary.getCreatureFromBestiary(name)));
+  const links = (value) => typeof value === "string" ? bestiary.stringifyLinks(value) : Array.isArray(value) ? value.map(links) : value;
+  for (const field of Object.keys(inherited)) inherited[field] = links(inherited[field]);
+  return { ...inherited, ...statblock };
+}
+
 // src/lineage.ts
 function findLineage(app) {
   const { plugins } = app;
@@ -437,6 +449,11 @@ var Infobox = class extends import_obsidian3.MarkdownRenderChild {
         const isOwn = file.path === this.sourcePath;
         if (isOwn && this.statblock !== void 0) this.statblock = findStatblock(text);
         if (isOwn || this.readsFrom.has(file.path)) this.draw();
+      })
+    );
+    this.registerEvent(
+      this.plugin.app.workspace.on(BESTIARY_UPDATED, () => {
+        if (isExtending(this.statblock)) this.drawSoon();
       })
     );
     this.draw();
@@ -500,7 +517,7 @@ var Infobox = class extends import_obsidian3.MarkdownRenderChild {
     if (source.field) return findProperty(own, source.field);
     if (source.statblock) {
       if (this.statblock instanceof Error) throw this.statblock;
-      const value = this.join(this.statblock ?? {}, source.statblock);
+      const value = this.join(withExtended(this.statblock ?? {}), source.statblock);
       if (!isEmpty(value)) return value;
     }
     if (source.or) return this.join(own, source.or);
