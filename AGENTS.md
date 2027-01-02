@@ -48,6 +48,16 @@ Don't read `main.js` or `package-lock.json`. They're generated and long.
 - Plain British English in everything the user sees. No em dashes.
 - When something the user sees changes, update `README.md`.
 
+## Before saying it's done
+
+1. List each thing that was asked for, with the test or check that proves it.
+2. Try to break it: empty, missing and wrong-type properties, and a note with no tags.
+3. Break the new code on purpose and run the tests. If they still pass, fix the tests. Then put the code back.
+4. Run `npm test` and `npm run build` again after the last change.
+5. Say plainly what you didn't or couldn't check, such as how it looks in Obsidian.
+
+If a local model wrote the code, say so in `HANDOFF.md`, so Claude can review it before it's merged.
+
 ## Built file
 
 `main.js` is committed. Run `npm run build` and commit it along with any change to `src` or `designs`. Never edit it by hand.
